@@ -83,12 +83,13 @@ public final class NettyHttpProvider implements HttpProvider {
         return scope;
     }
 
-    /** Owns the SDK transports created within one scope. */
+    /** Owns the SDK transports created within one scope. Close nested scopes in reverse order. */
     @Internal
     public static final class ClientScope implements AutoCloseable {
         @Nullable
         private final ClientScope parent;
         private final Deque<NettyHttpClient> clients = new ArrayDeque<>();
+        private boolean closed;
 
         private ClientScope(@Nullable ClientScope parent) {
             this.parent = parent;
@@ -96,6 +97,13 @@ public final class NettyHttpProvider implements HttpProvider {
 
         @Override
         public void close() {
+            if (closed) {
+                return;
+            }
+            if (CLIENT_SCOPE.get() != this) {
+                throw new IllegalStateException("Close Netty client scopes in reverse order on the thread that opened them");
+            }
+            closed = true;
             if (parent == null) {
                 CLIENT_SCOPE.remove();
             } else {

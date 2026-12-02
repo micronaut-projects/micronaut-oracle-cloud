@@ -55,6 +55,30 @@ class NettyHttpClientTest {
     }
 
     @Test
+    void clientScopesRejectOutOfOrderClosure() {
+        NettyHttpProvider provider = new NettyHttpProvider();
+        try (var outer = NettyHttpProvider.openClientScope()) {
+            NettyHttpClient innerClient;
+            try (var inner = NettyHttpProvider.openClientScope()) {
+                Assertions.assertThrows(IllegalStateException.class, outer::close);
+                innerClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            }
+            Assertions.assertTrue(innerClient.blockingIoExecutor.isShutdown());
+
+            var outerClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            outer.close();
+            Assertions.assertTrue(outerClient.blockingIoExecutor.isShutdown());
+
+            NettyHttpClient nextClient;
+            try (var next = NettyHttpProvider.openClientScope()) {
+                outer.close();
+                nextClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            }
+            Assertions.assertTrue(nextClient.blockingIoExecutor.isShutdown());
+        }
+    }
+
+    @Test
     void clientScopeLeavesManagedTransportRunning() {
         var executor = Executors.newSingleThreadExecutor();
         try (var transport = DefaultHttpClient.builder().build()) {
