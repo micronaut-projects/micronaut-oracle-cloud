@@ -19,8 +19,11 @@ import com.oracle.bmc.http.client.HttpClientBuilder;
 import com.oracle.bmc.http.client.HttpProvider;
 import com.oracle.bmc.http.client.Serializer;
 import io.micronaut.core.annotation.Internal;
-import org.jspecify.annotations.Nullable;
 import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class NettyHttpProvider implements HttpProvider {
 
     private static final AtomicReference<ManagedNettyHttpProvider> MANAGED_NETTY_HTTP_PROVIDER_ATOMIC_REFERENCE = new AtomicReference<>();
+    private static final ThreadLocal<ClientScope> CLIENT_SCOPE = new ThreadLocal<>();
 
     /**
      * Construct a netty-based {@link HttpProvider}.
@@ -39,11 +43,15 @@ public final class NettyHttpProvider implements HttpProvider {
 
     @Override
     public HttpClientBuilder newBuilder() {
-        ManagedNettyHttpProvider p = MANAGED_NETTY_HTTP_PROVIDER_ATOMIC_REFERENCE.get();
-        if (p != null) {
-            return new NettyHttpClientBuilder(p);
+        return new NettyHttpClientBuilder(MANAGED_NETTY_HTTP_PROVIDER_ATOMIC_REFERENCE.get(),
+            NettyHttpProvider::registerClient);
+    }
+
+    private static void registerClient(NettyHttpClient client) {
+        ClientScope scope = CLIENT_SCOPE.get();
+        if (scope != null) {
+            scope.clients.push(client);
         }
-        return new NettyHttpClientBuilder(null);
     }
 
     @Override
@@ -58,5 +66,56 @@ public final class NettyHttpProvider implements HttpProvider {
     @Internal
     static void setManagedHttpProvider(@Nullable ManagedNettyHttpProvider managedHttpProvider) {
         NettyHttpProvider.MANAGED_NETTY_HTTP_PROVIDER_ATOMIC_REFERENCE.set(managedHttpProvider);
+    }
+
+    /**
+     * Owns clients created through the SDK's default Netty provider during a synchronous operation.
+     * This includes SDK-internal clients, such as the instance principal federation transport,
+     * whose owning SDK object may have no close method. Use one try-with-resources block on the
+     * thread that creates and uses the clients.
+     *
+     * @return The scope to close after the operation and its other resources have finished
+     */
+    @Internal
+    public static ClientScope openClientScope() {
+        ClientScope scope = new ClientScope(CLIENT_SCOPE.get());
+        CLIENT_SCOPE.set(scope);
+        return scope;
+    }
+
+    /** Owns the SDK transports created within one scope. */
+    @Internal
+    public static final class ClientScope implements AutoCloseable {
+        @Nullable
+        private final ClientScope parent;
+        private final Deque<NettyHttpClient> clients = new ArrayDeque<>();
+
+        private ClientScope(@Nullable ClientScope parent) {
+            this.parent = parent;
+        }
+
+        @Override
+        public void close() {
+            if (parent == null) {
+                CLIENT_SCOPE.remove();
+            } else {
+                CLIENT_SCOPE.set(parent);
+            }
+            RuntimeException failure = null;
+            while (!clients.isEmpty()) {
+                try {
+                    clients.pop().close();
+                } catch (RuntimeException e) {
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        }
     }
 }
