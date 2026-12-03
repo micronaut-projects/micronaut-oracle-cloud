@@ -9,12 +9,16 @@ import io.netty.resolver.InetSocketAddressResolver;
 import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Promise;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import javax.net.ssl.SSLHandshakeException;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -51,14 +55,26 @@ public class TlsTest {
                         ExecutionException.class,
                         () -> client.createRequest(Method.GET).execute().toCompletableFuture().get(),
                         uri);
-                    if (!e.toString().contains("timed out")) {
+                    if (!isConnectFailure(e)) {
                         break;
                     }
                     e.printStackTrace();
                 }
             }
-            Assertions.assertTrue(e.getCause().getCause() instanceof SSLHandshakeException);
+            // badssl.com is an external host; skip rather than fail when it cannot be reached
+            ExecutionException failure = e;
+            Assumptions.assumeFalse(isConnectFailure(failure), () -> uri + " unreachable: " + failure);
+            Assertions.assertTrue(failure.getCause().getCause() instanceof SSLHandshakeException, () -> uri + ": " + failure);
         }
+    }
+
+    private static boolean isConnectFailure(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof ConnectException || t instanceof UnknownHostException || t instanceof NoRouteToHostException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
