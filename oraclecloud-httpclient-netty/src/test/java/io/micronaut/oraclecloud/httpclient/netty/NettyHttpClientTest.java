@@ -13,6 +13,7 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.body.stream.AvailableByteArrayBody;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
+import io.micronaut.http.client.netty.DefaultHttpClient;
 import io.micronaut.runtime.server.EmbeddedServer;
 import io.netty.buffer.ByteBuf;
 import org.junit.jupiter.api.Assertions;
@@ -29,8 +30,73 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
 
 class NettyHttpClientTest {
+    @Test
+    void clientScopesCloseOnlyTheirOwnTransports() {
+        NettyHttpProvider provider = new NettyHttpProvider();
+        try (NettyHttpClient outside = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build()) {
+            NettyHttpClient outer;
+            try (var outerScope = NettyHttpProvider.openClientScope()) {
+                outer = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+                NettyHttpClient inner;
+                try (var innerScope = NettyHttpProvider.openClientScope()) {
+                    inner = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+                }
+                Assertions.assertTrue(inner.blockingIoExecutor.isShutdown());
+                Assertions.assertFalse(((DefaultHttpClient) inner.upstreamHttpClient).isRunning());
+                Assertions.assertTrue(((DefaultHttpClient) outer.upstreamHttpClient).isRunning());
+            }
+            Assertions.assertTrue(outer.blockingIoExecutor.isShutdown());
+            Assertions.assertFalse(((DefaultHttpClient) outer.upstreamHttpClient).isRunning());
+            Assertions.assertTrue(((DefaultHttpClient) outside.upstreamHttpClient).isRunning());
+        }
+    }
+
+    @Test
+    void clientScopesRejectOutOfOrderClosure() {
+        NettyHttpProvider provider = new NettyHttpProvider();
+        try (var outer = NettyHttpProvider.openClientScope()) {
+            NettyHttpClient innerClient;
+            try (var inner = NettyHttpProvider.openClientScope()) {
+                Assertions.assertThrows(IllegalStateException.class, outer::close);
+                innerClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            }
+            Assertions.assertTrue(innerClient.blockingIoExecutor.isShutdown());
+
+            var outerClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            outer.close();
+            Assertions.assertTrue(outerClient.blockingIoExecutor.isShutdown());
+
+            NettyHttpClient nextClient;
+            try (var next = NettyHttpProvider.openClientScope()) {
+                outer.close();
+                nextClient = (NettyHttpClient) provider.newBuilder().baseUri("http://localhost").build();
+            }
+            Assertions.assertTrue(nextClient.blockingIoExecutor.isShutdown());
+        }
+    }
+
+    @Test
+    void clientScopeLeavesManagedTransportRunning() {
+        var executor = Executors.newSingleThreadExecutor();
+        try (var transport = DefaultHttpClient.builder().build()) {
+            var managed = new ManagedNettyHttpProvider(transport, executor, null);
+            try (var scope = NettyHttpProvider.openClientScope()) {
+                var client = (NettyHttpClient) new NettyHttpProvider().newBuilder()
+                    .property(NettyClientProperties.MANAGED_PROVIDER, managed)
+                    .baseUri("http://localhost")
+                    .build();
+                Assertions.assertSame(transport, client.upstreamHttpClient);
+            }
+            Assertions.assertTrue(transport.isRunning());
+            Assertions.assertFalse(executor.isShutdown());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     @Test
     public void simple() throws Exception {
         Map<String, Object> properties = new java.util.HashMap<>();
