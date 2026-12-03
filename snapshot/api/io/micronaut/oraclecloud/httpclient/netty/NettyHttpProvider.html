@@ -54,6 +54,7 @@ loadScripts(document, 'script');</script>
 <div class="toc-header">Contents&nbsp;<input type="text" class="filter-input" disabled placeholder="Filter contents (type .)" aria-label="Filter table of contents" autocomplete="off" spellcheck="false"><input type="reset" class="reset-filter" disabled tabindex="-1" value="Reset"></div>
 <ol class="toc-list" tabindex="-1">
 <li><a href="#" tabindex="0">Description</a></li>
+<li><a href="#nested-class-summary" tabindex="0">Nested Class Summary</a></li>
 <li><a href="#field-summary" tabindex="0">Field Summary</a></li>
 <li><a href="#constructor-summary" tabindex="0">Constructor Summary</a></li>
 <li><a href="#method-summary" tabindex="0">Method Summary</a></li>
@@ -66,6 +67,7 @@ loadScripts(document, 'script');</script>
 <ol class="toc-list">
 <li><a href="#newBuilder()" tabindex="0">newBuilder()</a></li>
 <li><a href="#getSerializer()" tabindex="0">getSerializer()</a></li>
+<li><a href="#openClientScope()" tabindex="0">openClientScope()</a></li>
 </ol>
 </li>
 </ol>
@@ -94,6 +96,23 @@ implements com.oracle.bmc.http.client.HttpProvider</span></div>
 </section>
 <section class="summary">
 <ul class="summary-list">
+<!-- ======== NESTED CLASS SUMMARY ======== -->
+<li>
+<section class="nested-class-summary" id="nested-class-summary">
+<h2>Nested Class Summary</h2>
+<div class="caption"><span>Nested Classes</span></div>
+<div class="summary-table three-column-summary">
+<div class="table-header col-first">Modifier and Type</div>
+<div class="table-header col-second">Class</div>
+<div class="table-header col-last">Description</div>
+<div class="col-first even-row-color"><code>static final class&nbsp;</code></div>
+<div class="col-second even-row-color"><code><a href="NettyHttpProvider.ClientScope.html" class="type-name-link" title="class in io.micronaut.oraclecloud.httpclient.netty">NettyHttpProvider.ClientScope</a></code></div>
+<div class="col-last even-row-color">
+<div class="block">Owns the SDK transports created within one scope.</div>
+</div>
+</div>
+</section>
+</li>
 <!-- =========== FIELD SUMMARY =========== -->
 <li>
 <section class="field-summary" id="field-summary">
@@ -123,7 +142,7 @@ implements com.oracle.bmc.http.client.HttpProvider</span></div>
 <section class="method-summary" id="method-summary">
 <h2>Method Summary</h2>
 <div id="method-summary-table">
-<div class="table-tabs" role="tablist" aria-orientation="horizontal"><button id="method-summary-table-tab0" role="tab" aria-selected="true" aria-controls="method-summary-table.tabpanel" tabindex="0" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table', 3)" class="active-table-tab">All Methods</button><button id="method-summary-table-tab2" role="tab" aria-selected="false" aria-controls="method-summary-table.tabpanel" tabindex="-1" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table-tab2', 3)" class="table-tab">Instance Methods</button><button id="method-summary-table-tab4" role="tab" aria-selected="false" aria-controls="method-summary-table.tabpanel" tabindex="-1" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table-tab4', 3)" class="table-tab">Concrete Methods</button></div>
+<div class="table-tabs" role="tablist" aria-orientation="horizontal"><button id="method-summary-table-tab0" role="tab" aria-selected="true" aria-controls="method-summary-table.tabpanel" tabindex="0" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table', 3)" class="active-table-tab">All Methods</button><button id="method-summary-table-tab1" role="tab" aria-selected="false" aria-controls="method-summary-table.tabpanel" tabindex="-1" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table-tab1', 3)" class="table-tab">Static Methods</button><button id="method-summary-table-tab2" role="tab" aria-selected="false" aria-controls="method-summary-table.tabpanel" tabindex="-1" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table-tab2', 3)" class="table-tab">Instance Methods</button><button id="method-summary-table-tab4" role="tab" aria-selected="false" aria-controls="method-summary-table.tabpanel" tabindex="-1" onkeydown="switchTab(event)" onclick="show('method-summary-table', 'method-summary-table-tab4', 3)" class="table-tab">Concrete Methods</button></div>
 <div id="method-summary-table.tabpanel" role="tabpanel" aria-labelledby="method-summary-table-tab0">
 <div class="summary-table three-column-summary">
 <div class="table-header col-first">Modifier and Type</div>
@@ -135,6 +154,11 @@ implements com.oracle.bmc.http.client.HttpProvider</span></div>
 <div class="col-first odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code>com.oracle.bmc.http.client.HttpClientBuilder</code></div>
 <div class="col-second odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code><a href="#newBuilder()" class="member-name-link">newBuilder</a>()</code></div>
 <div class="col-last odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4">&nbsp;</div>
+<div class="col-first even-row-color method-summary-table method-summary-table-tab1 method-summary-table-tab4"><code>static <a href="NettyHttpProvider.ClientScope.html" title="class in io.micronaut.oraclecloud.httpclient.netty">NettyHttpProvider.ClientScope</a></code></div>
+<div class="col-second even-row-color method-summary-table method-summary-table-tab1 method-summary-table-tab4"><code><a href="#openClientScope()" class="member-name-link">openClientScope</a>()</code></div>
+<div class="col-last even-row-color method-summary-table method-summary-table-tab1 method-summary-table-tab4">
+<div class="block">Owns clients created through the SDK's default Netty provider during a synchronous operation.</div>
+</div>
 </div>
 </div>
 </div>
@@ -192,6 +216,23 @@ implements com.oracle.bmc.http.client.HttpProvider</span></div>
 <dl class="notes">
 <dt>Specified by:</dt>
 <dd><code>getSerializer</code>&nbsp;in interface&nbsp;<code>com.oracle.bmc.http.client.HttpProvider</code></dd>
+</dl>
+</div>
+</section>
+</li>
+<li>
+<section class="detail" id="openClientScope()">
+<h3>openClientScope</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="annotations">@Internal
+</span><span class="modifiers">public static</span>&nbsp;<span class="return-type"><a href="NettyHttpProvider.ClientScope.html" title="class in io.micronaut.oraclecloud.httpclient.netty">NettyHttpProvider.ClientScope</a></span>&nbsp;<span class="element-name">openClientScope</span>()</div>
+<div class="block">Owns clients created through the SDK's default Netty provider during a synchronous operation.
+This includes SDK-internal clients, such as the instance principal federation transport,
+whose owning SDK object may have no close method. Use one try-with-resources block on the
+thread that creates and uses the clients.</div>
+<dl class="notes">
+<dt>Returns:</dt>
+<dd>The scope to close after the operation and its other resources have finished</dd>
 </dl>
 </div>
 </section>
