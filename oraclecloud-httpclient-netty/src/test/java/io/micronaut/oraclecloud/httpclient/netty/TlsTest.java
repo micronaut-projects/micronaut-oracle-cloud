@@ -17,8 +17,10 @@ import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.channels.ClosedChannelException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -55,26 +57,46 @@ public class TlsTest {
                         ExecutionException.class,
                         () -> client.createRequest(Method.GET).execute().toCompletableFuture().get(),
                         uri);
-                    if (!isConnectFailure(e)) {
+                    if (!isNetworkFailure(e)) {
                         break;
                     }
                     e.printStackTrace();
                 }
             }
-            // badssl.com is an external host; skip rather than fail when it cannot be reached
+            // badssl.com is an external host; skip rather than fail when the TLS handshake could not be reached
             ExecutionException failure = e;
-            Assumptions.assumeFalse(isConnectFailure(failure), () -> uri + " unreachable: " + failure);
-            Assertions.assertTrue(failure.getCause().getCause() instanceof SSLHandshakeException, () -> uri + ": " + failure);
+            Assumptions.assumeFalse(isNetworkFailure(failure), () -> uri + " unreachable: " + causeChain(failure));
+            Assertions.assertTrue(failure.getCause().getCause() instanceof SSLHandshakeException, () -> uri + ": " + causeChain(failure));
         }
     }
 
-    private static boolean isConnectFailure(Throwable e) {
+    /**
+     * Whether the request failed before TLS certificate validation, e.g. because the runner network
+     * timed out, refused or closed the connection.
+     */
+    private static boolean isNetworkFailure(Throwable e) {
+        boolean network = false;
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof ConnectException || t instanceof UnknownHostException || t instanceof NoRouteToHostException) {
-                return true;
+            if (t instanceof SSLHandshakeException) {
+                return false;
+            }
+            if (t instanceof ConnectException || t instanceof UnknownHostException || t instanceof NoRouteToHostException
+                || t instanceof ClosedChannelException || t instanceof SocketException) {
+                network = true;
             }
         }
-        return false;
+        return network;
+    }
+
+    private static String causeChain(Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (!sb.isEmpty()) {
+                sb.append(" <- ");
+            }
+            sb.append(t);
+        }
+        return sb.toString();
     }
 
     /**
