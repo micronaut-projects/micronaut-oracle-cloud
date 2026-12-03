@@ -93,6 +93,7 @@ public final class NettyHttpProvider implements HttpProvider {
 
         private ClientScope(@Nullable ClientScope parent) {
             this.parent = parent;
+            this.closed = false;
         }
 
         @Override
