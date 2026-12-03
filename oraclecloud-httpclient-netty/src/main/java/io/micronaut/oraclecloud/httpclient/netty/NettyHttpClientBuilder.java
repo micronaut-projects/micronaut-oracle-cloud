@@ -29,6 +29,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import static io.micronaut.oraclecloud.httpclient.netty.NettyClientProperties.OCI_NETTY_CLIENT_FILTERS_KEY;
 
@@ -43,9 +44,17 @@ final class NettyHttpClientBuilder implements HttpClientBuilder {
     String baseUri;
     boolean buffered = true;
     String serviceId = ManagedNettyHttpProvider.SERVICE_ID;
+    @Nullable
+    private final Consumer<NettyHttpClient> clientRegistration;
 
     NettyHttpClientBuilder(@Nullable ManagedNettyHttpProvider managedProvider) {
+        this(managedProvider, null);
+    }
+
+    NettyHttpClientBuilder(@Nullable ManagedNettyHttpProvider managedProvider,
+                           @Nullable Consumer<NettyHttpClient> clientRegistration) {
         this.managedProvider = managedProvider;
+        this.clientRegistration = clientRegistration;
         if (managedProvider != null) {
             property(OCI_NETTY_CLIENT_FILTERS_KEY, managedProvider.nettyClientFilters);
         }
@@ -103,7 +112,11 @@ final class NettyHttpClientBuilder implements HttpClientBuilder {
 
     @Override
     public HttpClient build() {
-        return new NettyHttpClient(this);
+        NettyHttpClient client = new NettyHttpClient(this);
+        if (clientRegistration != null) {
+            clientRegistration.accept(client);
+        }
+        return client;
     }
 
     static final class PrioritizedValue<T> {

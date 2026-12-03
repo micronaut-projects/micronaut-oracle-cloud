@@ -61,6 +61,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -90,6 +91,7 @@ final class NettyHttpClient implements HttpClient {
     final ConnectionManager connectionManager;
     final RawHttpClient upstreamHttpClient;
     final JsonMapper jsonMapper;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     static {
         ClientConfiguration cfg = ClientConfiguration.builder().build();
@@ -101,6 +103,7 @@ final class NettyHttpClient implements HttpClient {
     }
 
     NettyHttpClient(NettyHttpClientBuilder builder) {
+        baseUri = Objects.requireNonNull(builder.baseUri, "baseUri");
         this.legacyNettyClient = LEGACY_NETTY_CLIENT || (builder.managedProvider != null && builder.managedProvider.configuration.legacyNettyClient());
         RawHttpClient mnClient;
         if (builder.managedProvider == null) {
@@ -146,7 +149,6 @@ final class NettyHttpClient implements HttpClient {
         }
         upstreamHttpClient = mnClient;
         connectionManager = legacyNettyClient ? ((DefaultHttpClient) mnClient).connectionManager() : null;
-        baseUri = Objects.requireNonNull(builder.baseUri, "baseUri");
         requestInterceptors = builder.requestInterceptors.stream()
             .sorted(Comparator.comparingInt(p -> p.priority))
             .map(p -> p.value)
@@ -203,15 +205,18 @@ final class NettyHttpClient implements HttpClient {
 
     @Override
     public void close() {
-        if (!hasContext) {
+        if (closed.compareAndSet(false, true)) {
             try {
-                upstreamHttpClient.close();
+                if (!hasContext) {
+                    upstreamHttpClient.close();
+                }
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
+            } finally {
+                if (ownsThreadPool) {
+                    blockingIoExecutor.shutdown();
+                }
             }
-        }
-        if (ownsThreadPool) {
-            blockingIoExecutor.shutdown();
         }
     }
 
