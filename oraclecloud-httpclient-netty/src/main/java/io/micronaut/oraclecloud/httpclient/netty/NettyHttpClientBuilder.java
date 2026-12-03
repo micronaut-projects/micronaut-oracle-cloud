@@ -41,11 +41,11 @@ final class NettyHttpClientBuilder implements HttpClientBuilder {
     @Nullable
     ManagedNettyHttpProvider managedProvider;
     final Map<ClientProperty<?>, Object> properties = new HashMap<>();
-    @Nullable
-    private final Consumer<NettyHttpClient> clientRegistration;
     String baseUri;
     boolean buffered = true;
     String serviceId = ManagedNettyHttpProvider.SERVICE_ID;
+    @Nullable
+    private final Consumer<NettyHttpClient> clientRegistration;
 
     NettyHttpClientBuilder(@Nullable ManagedNettyHttpProvider managedProvider) {
         this(managedProvider, null);
