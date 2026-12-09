@@ -27,7 +27,7 @@ public class NettyManagedTest extends NettyUnmanagedTest {
     }
 
     @DisabledIfEnvironmentVariable(named = "CI", matches = StringUtils.TRUE,
-            disabledReason = "It is flaky https://ge.micronaut.io/scans/tests?tests.container=io.micronaut.oraclecloud.httpclient.netty.NettyManagedTest&tests.test=connectionReuse()")
+            disabledReason = "It is flaky https://develocity.micronaut.io/scans/tests?tests.container=io.micronaut.oraclecloud.httpclient.netty.NettyManagedTest&tests.test=connectionReuse()")
     @Test
     public void connectionReuse() throws Exception {
         super.connectionReuse();
