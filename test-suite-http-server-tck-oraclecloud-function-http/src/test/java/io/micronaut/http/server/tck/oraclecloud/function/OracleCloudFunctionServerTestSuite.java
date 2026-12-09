@@ -44,7 +44,10 @@ import org.junit.platform.suite.api.SuiteDisplayName;
     "io.micronaut.http.server.tck.tests.forms.UploadTest",
     "io.micronaut.http.server.tck.tests.cors.CorsSimpleRequestTest",
     "io.micronaut.http.server.tck.tests.forms.FormBindingDeadlockTest",
-    "io.micronaut.http.server.tck.tests.filter.FilterMutatedRequestTest" // the mutable request view a filter continues with loses the connection and the body
+    "io.micronaut.http.server.tck.tests.filter.FilterMutatedRequestTest", // the mutable request view a filter continues with loses the connection and the body
+    // Fn buffers the whole request body before invoking the function, so it cannot reject a request
+    // before the client has sent the rest of the body, which this test only sends after the rejection
+    "io.micronaut.http.server.tck.tests.UnconsumedStreamingBodyTest"
 })
 public class OracleCloudFunctionServerTestSuite {
 }
