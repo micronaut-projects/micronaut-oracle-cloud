@@ -6,10 +6,6 @@ tasks.withType(Javadoc).configureEach {
     options.jFlags("-Djdk.jar.maxSignatureFileSize=16000000")
 }
 
-repositories {
-    mavenCentral()
-}
-
 if (System.getenv("SONAR_TOKEN") != null) {
     // tck classes excluded from coverage
     def coverageExcludes = [
