@@ -16,10 +16,6 @@ dependencies {
     implementation(mnSerde.micronaut.serde.api)
 }
 
-repositories {
-    mavenCentral()
-}
-
 sourceSets {
     generated {
         java {}

@@ -4,6 +4,10 @@ import org.tomlj.Toml
 
 pluginManagement {
     repositories {
+        maven {
+            name = providers.gradleProperty("mavenCentralMirrorName").get()
+            url = uri(providers.gradleProperty("mavenCentralMirrorUrl").get())
+        }
         gradlePluginPortal()
         mavenCentral()
     }
@@ -99,6 +103,10 @@ gitRepositories {
 dependencyResolutionManagement {
     repositories {
 
+        maven {
+            name = providers.gradleProperty("mavenCentralMirrorName").get()
+            url = uri(providers.gradleProperty("mavenCentralMirrorUrl").get())
+        }
         mavenCentral()
     }
 }
