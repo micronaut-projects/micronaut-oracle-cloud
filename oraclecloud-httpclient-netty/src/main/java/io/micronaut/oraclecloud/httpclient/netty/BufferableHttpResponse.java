@@ -32,5 +32,6 @@ interface BufferableHttpResponse extends HttpResponse {
      *
      * @return Future that completes when the body is available or could not be read
      */
-    CompletableFuture<Void> bufferBody();
+    @SuppressWarnings("java:S1452") // the implementations buffer different types, callers only wait for completion
+    CompletableFuture<?> bufferBody();
 }
