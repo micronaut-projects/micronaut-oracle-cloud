@@ -80,13 +80,13 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     }
 
     @Override
-    public CompletableFuture<Void> bufferBody() {
+    public CompletableFuture<?> bufferBody() {
         if (bodyBytes != null) {
             // a filter has already read the body
-            return bodyBytes.thenAccept(bytes -> { });
+            return bodyBytes;
         }
         bufferedBody = byteBody().buffer();
-        return bufferedBody.thenAccept(body -> { });
+        return bufferedBody;
     }
 
     @Override
