@@ -26,7 +26,6 @@ import com.oracle.bmc.http.client.StandardClientProperties;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
-import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.exceptions.HttpClientException;
 import io.micronaut.http.client.exceptions.ResponseClosedException;
@@ -136,11 +135,7 @@ final class NettyHttpClient implements HttpClient {
             if (builder.managedProvider.mnHttpClient != null) {
                 mnClient = builder.managedProvider.mnHttpClient;
             } else {
-                mnClient = builder.managedProvider.mnHttpClientRegistry.getRawClient(
-                    HttpVersionSelection.forClientConfiguration(new DefaultHttpClientConfiguration()),
-                    builder.serviceId,
-                    null
-                );
+                mnClient = builder.managedProvider.getRawClient(builder.serviceId);
             }
             if (builder.managedProvider.ioExecutor == null) {
                 ownsThreadPool = true;
