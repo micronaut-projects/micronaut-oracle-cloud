@@ -35,6 +35,7 @@ import io.netty.handler.codec.http.DefaultHttpHeaders;
 import io.netty.handler.codec.http.DefaultHttpRequest;
 import io.netty.handler.codec.http.DefaultLastHttpContent;
 import io.netty.handler.codec.http.EmptyHttpHeaders;
+import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.HttpContent;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaderValues;
@@ -263,6 +264,7 @@ final class NettyHttpRequest implements HttpRequest {
     public void discard() {
         if (immediateBody != null) {
             immediateBody.release();
+            immediateBody = null;
         }
     }
 
@@ -276,16 +278,21 @@ final class NettyHttpRequest implements HttpRequest {
                     .thenCompose(v -> execute());
         }
 
-        for (RequestInterceptor interceptor : client.requestInterceptors) {
-            interceptor.intercept(this);
-        }
-
         CompletableFuture<HttpResponse> result = new CompletableFuture<>();
+        try {
+            for (RequestInterceptor interceptor : client.requestInterceptors) {
+                interceptor.intercept(this);
+            }
 
-        CompletableFuture<HttpResponse> last = result;
+            CompletableFuture<HttpResponse> last = result;
 
-        for (OciNettyClientFilter<?> filter: client.nettyClientFilter) {
-            last = runFilter(filter, last);
+            for (OciNettyClientFilter<?> filter: client.nettyClientFilter) {
+                last = runFilter(filter, last);
+            }
+        } catch (Throwable t) {
+            // the OCI SDK does not discard a request whose execute() throws, so release the body here
+            discard();
+            throw t;
         }
 
         DefaultHttpClient.RequestKey rk = new DefaultHttpClient.RequestKey((DefaultHttpClient) client.upstreamHttpClient, baseUri);
@@ -296,10 +303,14 @@ final class NettyHttpRequest implements HttpRequest {
                     io.netty.handler.codec.http.HttpRequest nettyRequest = buildNettyRequest(ph);
                     initializeChannel(ph, nettyRequest, result);
                 } catch (Exception e) {
+                    // no-op if the body was already handed to the channel
+                    discard();
                     result.completeExceptionally(e);
                     ph.release();
                 }
             } else {
+                // the OCI SDK does not discard executed requests, so release the body here
+                discard();
                 result.completeExceptionally(t);
             }
         });
@@ -449,6 +460,10 @@ final class NettyHttpRequest implements HttpRequest {
                 })
                 .addLast(HANDLER_LIMITED_BUFFERING, limitedBufferingBodyHandler)
                 .addLast(HANDLER_UNDECIDED_BODY, undecidedBodyHandler);
+        if (nettyRequest instanceof FullHttpRequest) {
+            // the write takes ownership of the body
+            immediateBody = null;
+        }
         ph.channel().writeAndFlush(nettyRequest, ph.channel().voidPromise());
 
         if (!expectContinue) {
@@ -464,7 +479,9 @@ final class NettyHttpRequest implements HttpRequest {
                     .addLast(new StreamWritingHandler(
                             blockingBody, client.blockingIoExecutor, new DefaultLastHttpContent()));
         } else if (delayImmediateBody()) {
-            ch.writeAndFlush(new DefaultLastHttpContent(immediateBody), ch.voidPromise());
+            ByteBuf body = immediateBody;
+            immediateBody = null;
+            ch.writeAndFlush(new DefaultLastHttpContent(body), ch.voidPromise());
         }
     }
 
