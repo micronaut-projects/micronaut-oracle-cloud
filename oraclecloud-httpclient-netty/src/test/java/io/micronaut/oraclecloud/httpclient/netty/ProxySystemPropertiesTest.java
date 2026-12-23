@@ -128,11 +128,18 @@ class ProxySystemPropertiesTest {
 
     @Test
     void httpsProxyUriIsRefused() {
-        SystemProperty systemProperty = new SystemProperty(P_PROXY, "HTTPS://user:pass@proxy.example:443");
-        try {
-            assertHttpsProxyIsRefused();
-        } finally {
-            systemProperty.restore();
+        for (String uri : List.of(
+            "https://user:pass@proxy.example:443",
+            "HTTPS://user:pass@proxy.example:443",
+            "https://user:pass@proxy_without_uri_host:443",
+            "https://user:pass^invalid@proxy.example:443"
+        )) {
+            SystemProperty systemProperty = new SystemProperty(P_PROXY, uri);
+            try {
+                assertHttpsProxyIsRefused();
+            } finally {
+                systemProperty.restore();
+            }
         }
     }
 
@@ -147,6 +154,18 @@ class ProxySystemPropertiesTest {
             systemPropertyHost.restore();
             systemPropertyType.restore();
             systemPropertyPass.restore();
+        }
+    }
+
+    @Test
+    void httpsProxyTypeIsRefusedForUriWithoutScheme() {
+        SystemProperty systemPropertyUri = new SystemProperty(P_PROXY, "//user:pass@proxy.example:443");
+        SystemProperty systemPropertyType = new SystemProperty(P_TYPE, "https");
+        try {
+            assertHttpsProxyIsRefused();
+        } finally {
+            systemPropertyUri.restore();
+            systemPropertyType.restore();
         }
     }
 
