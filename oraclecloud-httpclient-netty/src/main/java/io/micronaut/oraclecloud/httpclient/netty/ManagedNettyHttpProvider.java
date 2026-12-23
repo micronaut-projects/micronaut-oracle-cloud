@@ -21,6 +21,8 @@ import com.oracle.bmc.http.client.Serializer;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Context;
+import io.micronaut.core.annotation.AnnotationClassValue;
+import io.micronaut.core.annotation.AnnotationMetadata;
 import io.micronaut.core.annotation.Internal;
 import org.jspecify.annotations.Nullable;
 import io.micronaut.core.annotation.Order;
@@ -29,10 +31,13 @@ import io.micronaut.core.value.PropertyResolver;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.HttpClientConfiguration;
+import io.micronaut.http.client.HttpClientRegistry;
 import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
 import io.micronaut.http.client.ServiceHttpClientConfiguration;
+import io.micronaut.http.client.annotation.Client;
+import io.micronaut.inject.annotation.MutableAnnotationMetadata;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
@@ -46,7 +51,9 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 
 import static io.micronaut.oraclecloud.httpclient.netty.NettyHttpProvider.setManagedHttpProvider;
@@ -140,30 +147,35 @@ public class ManagedNettyHttpProvider implements HttpProvider {
      * @return The client
      */
     RawHttpClient getRawClient(String serviceId) {
-        if (beanContext != null) {
-            disableRedirectsByDefault(beanContext, serviceId);
+        DefaultHttpClientConfiguration defaults = new DefaultHttpClientConfiguration();
+        if (beanContext == null || !(mnHttpClientRegistry instanceof HttpClientRegistry<?> registry)) {
+            return mnHttpClientRegistry.getRawClient(HttpVersionSelection.forClientConfiguration(defaults), serviceId, null);
         }
-        return mnHttpClientRegistry.getRawClient(
-            HttpVersionSelection.forClientConfiguration(new DefaultHttpClientConfiguration()),
-            serviceId,
-            null
-        );
+
+        // Same as an injection point with @Client(id = serviceId, ...)
+        Map<CharSequence, Object> client = new HashMap<>();
+        client.put(AnnotationMetadata.VALUE_MEMBER, serviceId);
+        client.put("plaintextMode", defaults.getPlaintextMode().name());
+        client.put("alpnModes", defaults.getAlpnModes().toArray(new String[0]));
+        if (!beanContext.containsBean(HttpClient.class, Qualifiers.byName(serviceId))) {
+            HttpClientConfiguration serviceConfiguration = beanContext
+                .findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId)).orElse(null);
+            if (serviceConfiguration == null) {
+                // The registry would use the global configuration, and share the client with other users of this ID.
+                client.put("configuration", new AnnotationClassValue<>(UnconfiguredServiceConfiguration.class));
+            } else if (serviceConfiguration instanceof ServiceHttpClientConfiguration && !hasRedirectSetting(beanContext, serviceId)) {
+                serviceConfiguration.setFollowRedirects(false);
+            }
+            // oci.client and oci.clients.* have their own default
+        }
+        MutableAnnotationMetadata metadata = new MutableAnnotationMetadata();
+        metadata.addDeclaredAnnotation(Client.class.getName(), client);
+        return (RawHttpClient) registry.getClient(metadata);
     }
 
-    private synchronized void disableRedirectsByDefault(BeanContext beanContext, String serviceId) {
-        HttpClientConfiguration serviceConfiguration = beanContext
-            .findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId)).orElse(null);
-        if (serviceConfiguration == null) {
-            // The registry would use the global configuration. Create a second instance of it for this service.
-            DefaultHttpClientConfiguration copy = beanContext.createBean(DefaultHttpClientConfiguration.class);
-            copy.setFollowRedirects(false);
-            beanContext.registerSingleton(HttpClientConfiguration.class, copy, Qualifiers.byName(serviceId), false);
-        } else if (serviceConfiguration instanceof ServiceHttpClientConfiguration
-            && !(beanContext instanceof PropertyResolver properties
-                && properties.containsProperty(ServiceHttpClientConfiguration.PREFIX + "." + serviceId + ".follow-redirects"))) {
-            serviceConfiguration.setFollowRedirects(false);
-        }
-        // oci.client and oci.clients.* have their own default
+    private static boolean hasRedirectSetting(BeanContext beanContext, String serviceId) {
+        return beanContext instanceof PropertyResolver properties
+            && properties.containsProperty(ServiceHttpClientConfiguration.PREFIX + "." + serviceId + ".follow-redirects");
     }
 
     @Override

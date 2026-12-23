@@ -14,13 +14,20 @@ import com.oracle.bmc.objectstorage.requests.GetObjectRequest;
 import com.oracle.bmc.objectstorage.requests.PutObjectRequest;
 import com.sun.net.httpserver.HttpServer;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.context.annotation.Requires;
+import io.micronaut.context.event.BeanCreatedEvent;
+import io.micronaut.context.event.BeanCreatedEventListener;
 import io.micronaut.http.ByteBodyHttpResponse;
+import io.micronaut.http.annotation.ClientFilter;
+import io.micronaut.http.annotation.RequestFilter;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpClientConfiguration;
 import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
+import io.micronaut.http.client.netty.DefaultHttpClient;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import jakarta.inject.Singleton;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -33,6 +40,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -44,11 +52,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
@@ -109,6 +114,37 @@ class RedirectTest {
         }
     }
 
+    /**
+     * A Micronaut client with the same service ID, created before or after the OCI client, keeps its own setting.
+     */
+    @TestFactory
+    Stream<DynamicTest> clientWithSameUnconfiguredIdIsIndependent() {
+        return Stream.of(true, false).map(ociFirst -> DynamicTest.dynamicTest(ociFirst ? "OCI first" : "OCI last", () -> {
+            try (Servers servers = new Servers(307);
+                 ApplicationContext ctx = ApplicationContext.run()) {
+                if (!ociFirst) {
+                    Assertions.assertEquals(200, exchange(ctx, "custom", servers));
+                    servers.received.clear();
+                }
+                Assertions.assertEquals("307", sendManaged(ctx, "custom", servers));
+                Assertions.assertEquals(List.of(), servers.received);
+                Assertions.assertEquals(200, exchange(ctx, "custom", servers));
+                Assertions.assertEquals("307", sendManaged(ctx, "custom", servers));
+            }
+        }));
+    }
+
+    @Test
+    void redirectIsNotFollowedWhenConfiguredClientExistsFirst() throws Exception {
+        try (Servers servers = new Servers(307);
+             ApplicationContext ctx = ApplicationContext.run(Map.of("micronaut.http.services.custom.read-timeout", "20s"))) {
+            Assertions.assertEquals(200, exchange(ctx, "custom", servers));
+            servers.received.clear();
+            Assertions.assertEquals("307", sendManaged(ctx, "custom", servers));
+            Assertions.assertEquals(List.of(), servers.received);
+        }
+    }
+
     @Test
     void otherClientsStillFollowRedirects() throws Exception {
         try (Servers servers = new Servers(307);
@@ -116,50 +152,123 @@ class RedirectTest {
                  "micronaut.http.services.custom.read-timeout", "20s",
                  "micronaut.http.services.other.read-timeout", "20s"))) {
             for (String id : List.of("custom", "unconfigured")) {
-                ctx.getBean(HttpProvider.class).newBuilder().property(NettyClientProperties.SERVICE_ID, id)
-                    .baseUri(servers.uri()).build().close();
+                Assertions.assertEquals("307", sendManaged(ctx, id, servers));
             }
 
             Assertions.assertTrue(ctx.getBean(HttpClientConfiguration.class).isFollowRedirects());
             Assertions.assertTrue(ctx.getBean(DefaultHttpClientConfiguration.class).isFollowRedirects());
-            RawHttpClient other = ctx.getBean(RawHttpClientRegistry.class).getRawClient(
-                HttpVersionSelection.forClientConfiguration(new DefaultHttpClientConfiguration()), "other", null);
-            var response = Mono.from(other.exchange(io.micronaut.http.HttpRequest.GET(servers.uri()), null, null))
-                .block(Duration.ofSeconds(20));
-            Assertions.assertEquals(200, response.code());
-            ((ByteBodyHttpResponse<?>) response).close();
+            Assertions.assertEquals(200, exchange(ctx, "other", servers));
+        }
+    }
+
+    /**
+     * An HttpClient bean named like the service is the application's own client, so it is used as it is.
+     */
+    @Test
+    void namedClientBeanIsUsed() throws Exception {
+        for (boolean follow : new boolean[]{true, false}) {
+            DefaultHttpClientConfiguration configuration = new DefaultHttpClientConfiguration();
+            configuration.setFollowRedirects(follow);
+            try (Servers servers = new Servers(307);
+                 ApplicationContext ctx = ApplicationContext.run();
+                 DefaultHttpClient named = new DefaultHttpClient((URI) null, configuration)) {
+                ctx.registerSingleton(io.micronaut.http.client.HttpClient.class, named, Qualifiers.byName("custom"));
+                Assertions.assertSame(named, ctx.getBean(ManagedNettyHttpProvider.class).getRawClient("custom"));
+                Assertions.assertEquals(follow ? "200" : "307", sendManaged(ctx, "custom", servers));
+            }
         }
     }
 
     @Test
-    void concurrentClientsForUnconfiguredServiceKeepGlobalSettings() throws Exception {
-        ExecutorService executor = Executors.newFixedThreadPool(8);
+    void serviceFilterAppliesToUnconfiguredService() throws Exception {
+        try (Servers servers = new Servers(307);
+             ApplicationContext ctx = ApplicationContext.run(Map.of("spec.name", "RedirectTest.filter"))) {
+            Assertions.assertEquals("307", sendManaged(ctx, "custom", servers));
+            Assertions.assertEquals(1, ctx.getBean(CustomServiceFilter.class).requests.get());
+            Assertions.assertEquals("307", sendManaged(ctx, "different", servers));
+            Assertions.assertEquals(1, ctx.getBean(CustomServiceFilter.class).requests.get());
+        }
+    }
+
+    @Test
+    void unconfiguredServiceKeepsGlobalSettings() {
         try (ApplicationContext ctx = ApplicationContext.run(Map.of(
             "micronaut.http.client.read-timeout", "17s",
             "micronaut.http.client.decompression-enabled", false,
+            "micronaut.http.client.ssl.handshake-timeout", "13s",
             "micronaut.http.client.pool.max-pending-acquires", 7))) {
-            HttpProvider provider = ctx.getBean(HttpProvider.class);
-            CountDownLatch start = new CountDownLatch(1);
-            List<Future<?>> futures = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                futures.add(executor.submit(() -> {
-                    start.await();
-                    provider.newBuilder().property(NettyClientProperties.SERVICE_ID, "custom").baseUri("http://localhost").build().close();
-                    return null;
-                }));
-            }
-            start.countDown();
-            for (Future<?> future : futures) {
-                future.get(20, TimeUnit.SECONDS);
-            }
-
-            HttpClientConfiguration configuration = ctx.getBean(HttpClientConfiguration.class, Qualifiers.byName("custom"));
+            HttpClientConfiguration configuration =
+                ((DefaultHttpClient) ctx.getBean(ManagedNettyHttpProvider.class).getRawClient("custom")).getConfiguration();
             Assertions.assertFalse(configuration.isFollowRedirects());
             Assertions.assertEquals(Duration.ofSeconds(17), configuration.getReadTimeout().orElseThrow());
             Assertions.assertFalse(configuration.isDecompressionEnabled());
+            Assertions.assertEquals(Duration.ofSeconds(13), configuration.getSslConfiguration().getHandshakeTimeout());
             Assertions.assertEquals(7, configuration.getConnectionPoolConfiguration().getMaxPendingAcquires());
-        } finally {
-            executor.shutdownNow();
+            Assertions.assertTrue(ctx.findBean(HttpClientConfiguration.class, Qualifiers.byName("custom")).isEmpty());
+        }
+    }
+
+    /**
+     * The transport's own configuration must not be a candidate when an application looks up HTTP client configurations.
+     */
+    @Test
+    void transportConfigurationIsNotExposed() {
+        try (ApplicationContext ctx = ApplicationContext.run()) {
+            Assertions.assertFalse(ctx.getBean(UnconfiguredServiceConfiguration.class).isFollowRedirects());
+            for (Class<? extends HttpClientConfiguration> type : List.of(HttpClientConfiguration.class, DefaultHttpClientConfiguration.class)) {
+                Assertions.assertTrue(ctx.getBeansOfType(type).stream().noneMatch(UnconfiguredServiceConfiguration.class::isInstance));
+            }
+        }
+    }
+
+    /**
+     * Listeners that adjust every HTTP client configuration also apply to the transport's own one.
+     */
+    @Test
+    void configurationListenerApplies() {
+        try (ApplicationContext ctx = ApplicationContext.run(Map.of("spec.name", "RedirectTest.listener"))) {
+            HttpClientConfiguration configuration =
+                ((DefaultHttpClient) ctx.getBean(ManagedNettyHttpProvider.class).getRawClient("custom")).getConfiguration();
+            Assertions.assertEquals(Duration.ofSeconds(19), configuration.getReadTimeout().orElseThrow());
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = "RedirectTest.listener")
+    static class ConfigurationListener implements BeanCreatedEventListener<HttpClientConfiguration> {
+        @Override
+        public HttpClientConfiguration onCreated(BeanCreatedEvent<HttpClientConfiguration> event) {
+            event.getBean().setReadTimeout(Duration.ofSeconds(19));
+            return event.getBean();
+        }
+    }
+
+    @ClientFilter(serviceId = "custom")
+    @Requires(property = "spec.name", value = "RedirectTest.filter")
+    static class CustomServiceFilter {
+        final AtomicInteger requests = new AtomicInteger();
+
+        @RequestFilter
+        void filter(io.micronaut.http.MutableHttpRequest<?> request) {
+            requests.incrementAndGet();
+        }
+    }
+
+    private static int exchange(ApplicationContext ctx, String id, Servers servers) throws Exception {
+        RawHttpClient client = ctx.getBean(RawHttpClientRegistry.class).getRawClient(
+            HttpVersionSelection.forClientConfiguration(new DefaultHttpClientConfiguration()), id, null);
+        var response = Mono.from(client.exchange(io.micronaut.http.HttpRequest.GET(servers.uri()), null, null))
+            .block(Duration.ofSeconds(20));
+        ((ByteBodyHttpResponse<?>) response).close();
+        return response.code();
+    }
+
+    private static String sendManaged(ApplicationContext ctx, String id, Servers servers) throws Exception {
+        try (HttpClient client = ctx.getBean(HttpProvider.class).newBuilder()
+            .property(NettyClientProperties.SERVICE_ID, id).baseUri(servers.uri()).build();
+             HttpResponse response = client.createRequest(Method.GET).appendPathPart("/start")
+                 .execute().toCompletableFuture().get(20, TimeUnit.SECONDS)) {
+            return String.valueOf(response.status());
         }
     }
 
