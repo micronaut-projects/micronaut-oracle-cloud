@@ -18,15 +18,22 @@ package io.micronaut.oraclecloud.httpclient.netty;
 import com.oracle.bmc.http.client.HttpClientBuilder;
 import com.oracle.bmc.http.client.HttpProvider;
 import com.oracle.bmc.http.client.Serializer;
+import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.annotation.Order;
 import io.micronaut.core.order.Ordered;
+import io.micronaut.core.value.PropertyResolver;
+import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpClient;
+import io.micronaut.http.client.HttpClientConfiguration;
+import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
+import io.micronaut.http.client.ServiceHttpClientConfiguration;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
 import io.micronaut.oraclecloud.serde.OciSerdeConfiguration;
@@ -70,6 +77,20 @@ public class ManagedNettyHttpProvider implements HttpProvider {
     final ExecutorService ioExecutor;
     final JsonMapper jsonMapper;
     final OciNettyConfiguration configuration;
+    @Nullable
+    private final BeanContext beanContext;
+
+    public ManagedNettyHttpProvider(
+        RawHttpClientRegistry mnHttpClientRegistry,
+        @Nullable ExecutorService ioExecutor,
+        ObjectMapper jsonMapper,
+        OciSerdeConfiguration ociSerdeConfiguration,
+        OciSerializationConfiguration ociSerializationConfiguration,
+        @Nullable List<OciNettyClientFilter<?>> nettyClientFilters,
+        @Nullable OciNettyConfiguration configuration
+    ) {
+        this(mnHttpClientRegistry, ioExecutor, jsonMapper, ociSerdeConfiguration, ociSerializationConfiguration, nettyClientFilters, configuration, null);
+    }
 
     @Inject
     public ManagedNettyHttpProvider(
@@ -79,8 +100,10 @@ public class ManagedNettyHttpProvider implements HttpProvider {
         OciSerdeConfiguration ociSerdeConfiguration,
         OciSerializationConfiguration ociSerializationConfiguration,
         @Nullable List<OciNettyClientFilter<?>> nettyClientFilters,
-        @Nullable OciNettyConfiguration configuration
+        @Nullable OciNettyConfiguration configuration,
+        @Nullable BeanContext beanContext
     ) {
+        this.beanContext = beanContext;
         this.mnHttpClientRegistry = mnHttpClientRegistry;
         this.configuration = configuration == null ? new OciNettyConfiguration(false, false) : configuration;
         this.mnHttpClient = null;
@@ -100,12 +123,47 @@ public class ManagedNettyHttpProvider implements HttpProvider {
         ExecutorService ioExecutor,
         @Nullable List<OciNettyClientFilter<?>> nettyClientFilters
     ) {
+        this.beanContext = null;
         this.mnHttpClientRegistry = null;
         this.mnHttpClient = (RawHttpClient) mnHttpClient;
         this.ioExecutor = ioExecutor;
         this.jsonMapper = OciSdkMicronautSerializer.getDefaultObjectMapper();
         this.nettyClientFilters = nettyClientFilters == null ? Collections.emptyList() : nettyClientFilters;
         this.configuration = new OciNettyConfiguration(false, false);
+    }
+
+    /**
+     * Get the client for a service ID. OCI requests are signed for one host and path, so it does not follow
+     * redirects unless its own configuration enables them.
+     *
+     * @param serviceId The service ID
+     * @return The client
+     */
+    RawHttpClient getRawClient(String serviceId) {
+        if (beanContext != null) {
+            disableRedirectsByDefault(beanContext, serviceId);
+        }
+        return mnHttpClientRegistry.getRawClient(
+            HttpVersionSelection.forClientConfiguration(new DefaultHttpClientConfiguration()),
+            serviceId,
+            null
+        );
+    }
+
+    private synchronized void disableRedirectsByDefault(BeanContext beanContext, String serviceId) {
+        HttpClientConfiguration serviceConfiguration = beanContext
+            .findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId)).orElse(null);
+        if (serviceConfiguration == null) {
+            // The registry would use the global configuration. Create a second instance of it for this service.
+            DefaultHttpClientConfiguration copy = beanContext.createBean(DefaultHttpClientConfiguration.class);
+            copy.setFollowRedirects(false);
+            beanContext.registerSingleton(HttpClientConfiguration.class, copy, Qualifiers.byName(serviceId), false);
+        } else if (serviceConfiguration instanceof ServiceHttpClientConfiguration
+            && !(beanContext instanceof PropertyResolver properties
+                && properties.containsProperty(ServiceHttpClientConfiguration.PREFIX + "." + serviceId + ".follow-redirects"))) {
+            serviceConfiguration.setFollowRedirects(false);
+        }
+        // oci.client and oci.clients.* have their own default
     }
 
     @Override
