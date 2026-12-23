@@ -77,6 +77,14 @@ final class NettyHttpClient implements HttpClient {
 
     private static final boolean LEGACY_NETTY_CLIENT = Boolean.getBoolean("io.micronaut.oraclecloud.httpclient.netty.legacy-netty-client");
 
+    private static final String PROXY_PROPERTY = "io.micronaut.oci.proxy";
+    private static final String PROXY_HOST_PROPERTY = PROXY_PROPERTY + ".host";
+    private static final String PROXY_PORT_PROPERTY = PROXY_PROPERTY + ".port";
+    private static final String PROXY_USERNAME_PROPERTY = PROXY_PROPERTY + ".username";
+    private static final String PROXY_PASSWORD_PROPERTY = PROXY_PROPERTY + ".password";
+    private static final String PROXY_TYPE_PROPERTY = PROXY_PROPERTY + ".type";
+    private static final String PROXY_NON_PROXY_HOSTS_PROPERTY = PROXY_PROPERTY + ".nonProxyHosts";
+
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
 
     final boolean legacyNettyClient;
@@ -247,13 +255,13 @@ final class NettyHttpClient implements HttpClient {
     static void applyProxyFromSystemProperties(DefaultHttpClientConfiguration cfg, Logger log) {
         refuseHttpsProxy();
         try {
-            final String proxyProp = System.getProperty("io.micronaut.oci.proxy");
-            final String hostProp = System.getProperty("io.micronaut.oci.proxy.host");
-            final String portProp = System.getProperty("io.micronaut.oci.proxy.port");
-            final String userProp = System.getProperty("io.micronaut.oci.proxy.username");
-            final String passProp = System.getProperty("io.micronaut.oci.proxy.password");
-            final String typeProp = System.getProperty("io.micronaut.oci.proxy.type");
-            final String nonProxyProp = System.getProperty("io.micronaut.oci.proxy.nonProxyHosts");
+            final String proxyProp = System.getProperty(PROXY_PROPERTY);
+            final String hostProp = System.getProperty(PROXY_HOST_PROPERTY);
+            final String portProp = System.getProperty(PROXY_PORT_PROPERTY);
+            final String userProp = System.getProperty(PROXY_USERNAME_PROPERTY);
+            final String passProp = System.getProperty(PROXY_PASSWORD_PROPERTY);
+            final String typeProp = System.getProperty(PROXY_TYPE_PROPERTY);
+            final String nonProxyProp = System.getProperty(PROXY_NON_PROXY_HOSTS_PROPERTY);
 
             Proxy.Type proxyType = Proxy.Type.HTTP;
             if (typeProp != null) {
@@ -360,12 +368,12 @@ final class NettyHttpClient implements HttpClient {
      * because invalid URIs are otherwise ignored. It has to be trimmed like it is for parsing.
      */
     private static void refuseHttpsProxy() {
-        String uri = System.getProperty("io.micronaut.oci.proxy", "").trim().toLowerCase(Locale.ROOT);
-        String type = System.getProperty("io.micronaut.oci.proxy.type", "").toLowerCase(Locale.ROOT);
+        String uri = System.getProperty(PROXY_PROPERTY, "").trim().toLowerCase(Locale.ROOT);
+        String type = System.getProperty(PROXY_TYPE_PROPERTY, "").toLowerCase(Locale.ROOT);
         // unknown types are used as http, so also catch values with stray whitespace
         if (uri.startsWith("https:") || type.contains("https")) {
             // Don't include the URI in the message, it can contain user info
-            throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the io.micronaut.oci.proxy system properties.");
+            throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the " + PROXY_PROPERTY + " and " + PROXY_TYPE_PROPERTY + " system properties.");
         }
     }
 }
