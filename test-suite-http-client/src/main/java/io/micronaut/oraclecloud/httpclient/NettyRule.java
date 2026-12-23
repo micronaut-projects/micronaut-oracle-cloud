@@ -163,7 +163,11 @@ public class NettyRule implements BeforeEachCallback, AfterEachCallback {
     public void afterEach(ExtensionContext context) throws Exception {
         try {
             serverChannel.close();
-            group.shutdownGracefully();
+            // This instance is shared by all tests of a class. Wait for the connections of this test to finish, so that
+            // a late error is not attributed to the next test, and does not interrupt it.
+            if (!group.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Test server did not shut down in time");
+            }
         } catch (Throwable t) {
             errors.add(t);
         }
