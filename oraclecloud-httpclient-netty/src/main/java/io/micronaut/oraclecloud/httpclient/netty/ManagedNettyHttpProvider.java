@@ -31,12 +31,12 @@ import io.micronaut.core.value.PropertyResolver;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.HttpClientConfiguration;
-import io.micronaut.http.client.HttpClientRegistry;
 import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
 import io.micronaut.http.client.ServiceHttpClientConfiguration;
 import io.micronaut.http.client.annotation.Client;
+import io.micronaut.http.client.netty.DefaultNettyHttpClientRegistry;
 import io.micronaut.inject.annotation.MutableAnnotationMetadata;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.json.JsonMapper;
@@ -148,7 +148,19 @@ public class ManagedNettyHttpProvider implements HttpProvider {
      */
     RawHttpClient getRawClient(String serviceId) {
         DefaultHttpClientConfiguration defaults = new DefaultHttpClientConfiguration();
-        if (beanContext == null || !(mnHttpClientRegistry instanceof HttpClientRegistry<?> registry)) {
+        boolean useGlobalConfiguration = false;
+        // An application's own client bean is used as it is
+        if (beanContext != null && !beanContext.containsBean(HttpClient.class, Qualifiers.byName(serviceId))) {
+            HttpClientConfiguration serviceConfiguration = beanContext
+                .findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId)).orElse(null);
+            useGlobalConfiguration = serviceConfiguration == null;
+            // oci.client and oci.clients.* have their own default
+            if (serviceConfiguration instanceof ServiceHttpClientConfiguration && !hasRedirectSetting(beanContext, serviceId)) {
+                serviceConfiguration.setFollowRedirects(false);
+            }
+        }
+        // Other registries, such as the one of the JDK client, only return raw clients from getRawClient
+        if (beanContext == null || !(mnHttpClientRegistry instanceof DefaultNettyHttpClientRegistry nettyRegistry)) {
             return mnHttpClientRegistry.getRawClient(HttpVersionSelection.forClientConfiguration(defaults), serviceId, null);
         }
 
@@ -157,20 +169,13 @@ public class ManagedNettyHttpProvider implements HttpProvider {
         client.put(AnnotationMetadata.VALUE_MEMBER, serviceId);
         client.put("plaintextMode", defaults.getPlaintextMode().name());
         client.put("alpnModes", defaults.getAlpnModes().toArray(new String[0]));
-        if (!beanContext.containsBean(HttpClient.class, Qualifiers.byName(serviceId))) {
-            HttpClientConfiguration serviceConfiguration = beanContext
-                .findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId)).orElse(null);
-            if (serviceConfiguration == null) {
-                // The registry would use the global configuration, and share the client with other users of this ID.
-                client.put("configuration", new AnnotationClassValue<>(UnconfiguredServiceConfiguration.class));
-            } else if (serviceConfiguration instanceof ServiceHttpClientConfiguration && !hasRedirectSetting(beanContext, serviceId)) {
-                serviceConfiguration.setFollowRedirects(false);
-            }
-            // oci.client and oci.clients.* have their own default
+        if (useGlobalConfiguration) {
+            // With the global configuration, the client would be shared with other users of this ID
+            client.put("configuration", new AnnotationClassValue<>(UnconfiguredServiceConfiguration.class));
         }
         MutableAnnotationMetadata metadata = new MutableAnnotationMetadata();
         metadata.addDeclaredAnnotation(Client.class.getName(), client);
-        return (RawHttpClient) registry.getClient(metadata);
+        return nettyRegistry.getClient(metadata);
     }
 
     private static boolean hasRedirectSetting(BeanContext beanContext, String serviceId) {
