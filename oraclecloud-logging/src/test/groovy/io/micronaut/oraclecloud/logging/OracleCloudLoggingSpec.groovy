@@ -54,6 +54,8 @@ class OracleCloudLoggingSpec extends Specification {
                 }
             }
         }
+        // The logback context outlives this test, so drop what an earlier test or try left behind
+        listAppender.list.clear()
 
         when:
         def instance = Mock(EmbeddedServer.class)
