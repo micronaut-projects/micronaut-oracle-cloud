@@ -103,7 +103,7 @@ public final class ServiceOracleCloudClientConfigurationProperties extends Abstr
     /**
      * The service HTTP/2 configuration.
      */
-    @ConfigurationProperties(WebSocketCompressionConfiguration.PREFIX)
+    @ConfigurationProperties(Http2ClientConfiguration.PREFIX)
     public static class ServiceOracleCloudClientHttp2ClientConfiguration extends Http2ClientConfiguration {
     }
 
