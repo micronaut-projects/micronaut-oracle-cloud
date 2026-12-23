@@ -22,11 +22,15 @@ import io.micronaut.http.annotation.ClientFilter;
 import io.micronaut.http.annotation.RequestFilter;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpClientConfiguration;
+import io.micronaut.http.client.HttpClientRegistry;
 import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
 import io.micronaut.http.client.netty.DefaultHttpClient;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import io.micronaut.oraclecloud.serde.OciSerdeConfiguration;
+import io.micronaut.oraclecloud.serde.OciSerializationConfiguration;
+import io.micronaut.serde.ObjectMapper;
 import jakarta.inject.Singleton;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DynamicTest;
@@ -38,6 +42,7 @@ import reactor.core.publisher.Mono;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -179,6 +184,34 @@ class RedirectTest {
         }
     }
 
+    /**
+     * The registry of the JDK client implements both registry interfaces, but only getRawClient returns raw clients.
+     */
+    @Test
+    void registryWithSeparateRawClient() throws Exception {
+        try (Servers servers = new Servers(307);
+             ApplicationContext ctx = ApplicationContext.run(Map.of("micronaut.http.services.custom.read-timeout", "20s"))) {
+            RawHttpClientRegistry netty = ctx.getBean(RawHttpClientRegistry.class);
+            List<String> rawClients = new ArrayList<>();
+            RawHttpClientRegistry registry = (RawHttpClientRegistry) Proxy.newProxyInstance(RedirectTest.class.getClassLoader(),
+                new Class<?>[]{HttpClientRegistry.class, RawHttpClientRegistry.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("getRawClient")) {
+                        throw new AssertionError("Unexpected call: " + method);
+                    }
+                    rawClients.add((String) args[1]);
+                    return netty.getRawClient((HttpVersionSelection) args[0], (String) args[1], (String) args[2]);
+                });
+            ManagedNettyHttpProvider provider = new ManagedNettyHttpProvider(registry, null, ctx.getBean(ObjectMapper.class),
+                ctx.getBean(OciSerdeConfiguration.class), ctx.getBean(OciSerializationConfiguration.class), null, null, ctx);
+
+            Assertions.assertEquals("307", send(provider, "custom", servers));
+            Assertions.assertEquals(List.of(), servers.received);
+            Assertions.assertNotNull(provider.getRawClient("unconfigured"));
+            Assertions.assertEquals(List.of("custom", "unconfigured"), rawClients);
+            Assertions.assertEquals(200, exchange(ctx, "unconfigured", servers));
+        }
+    }
+
     @Test
     void serviceFilterAppliesToUnconfiguredService() throws Exception {
         try (Servers servers = new Servers(307);
@@ -264,7 +297,11 @@ class RedirectTest {
     }
 
     private static String sendManaged(ApplicationContext ctx, String id, Servers servers) throws Exception {
-        try (HttpClient client = ctx.getBean(HttpProvider.class).newBuilder()
+        return send(ctx.getBean(HttpProvider.class), id, servers);
+    }
+
+    private static String send(HttpProvider provider, String id, Servers servers) throws Exception {
+        try (HttpClient client = provider.newBuilder()
             .property(NettyClientProperties.SERVICE_ID, id).baseUri(servers.uri()).build();
              HttpResponse response = client.createRequest(Method.GET).appendPathPart("/start")
                  .execute().toCompletableFuture().get(20, TimeUnit.SECONDS)) {
