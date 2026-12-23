@@ -15,14 +15,15 @@
  */
 package io.micronaut.oraclecloud.httpclient.netty;
 
-import com.oracle.bmc.http.client.HttpResponse;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.type.Argument;
 import io.micronaut.http.ByteBodyHttpResponse;
 import io.micronaut.http.body.AvailableByteBody;
 import io.micronaut.http.body.ByteBody;
 import io.micronaut.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,12 +36,17 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 
 @Internal
-final class MicronautHttpResponse implements HttpResponse {
+final class MicronautHttpResponse implements BufferableHttpResponse {
     private final JsonMapper jsonMapper;
     private final io.micronaut.http.HttpResponse<?> mnResponse;
     private final Executor offloadExecutor;
     private LimitedBufferingSubscriber limitedBufferingSubscriber;
     private CompletionStage<String> textBody;
+    /**
+     * Set by {@link #bufferBody()}.
+     */
+    @Nullable
+    private CompletableFuture<byte[]> bufferedBody;
 
     MicronautHttpResponse(JsonMapper jsonMapper, io.micronaut.http.HttpResponse<?> mnResponse, Executor offloadExecutor) {
         this.jsonMapper = jsonMapper;
@@ -66,7 +72,16 @@ final class MicronautHttpResponse implements HttpResponse {
     }
 
     @Override
+    public CompletableFuture<?> bufferBody() {
+        bufferedBody = bodyAsBuffer();
+        return bufferedBody;
+    }
+
+    @Override
     public CompletionStage<InputStream> streamBody() {
+        if (bufferedBody != null) {
+            return bufferedBody.thenApply(ByteArrayInputStream::new);
+        }
         ByteBody byteBody = byteBody();
         limitedBufferingSubscriber = new LimitedBufferingSubscriber(4096);
         byteBody.split(ByteBody.SplitBackpressureMode.SLOWEST).toByteBufferPublisher().subscribe(limitedBufferingSubscriber);
@@ -78,7 +93,9 @@ final class MicronautHttpResponse implements HttpResponse {
      * requested previously as another type.
      */
     private CompletableFuture<byte[]> bodyAsBuffer() {
-        if (limitedBufferingSubscriber != null) {
+        if (bufferedBody != null) {
+            return bufferedBody;
+        } else if (limitedBufferingSubscriber != null) {
             return limitedBufferingSubscriber.future;
         } else {
             ByteBody byteBody = byteBody();

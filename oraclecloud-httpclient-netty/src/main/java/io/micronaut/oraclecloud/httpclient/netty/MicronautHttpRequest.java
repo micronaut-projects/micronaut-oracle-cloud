@@ -355,7 +355,7 @@ final class MicronautHttpRequest implements HttpRequest {
 
         return Mono.from(client.upstreamHttpClient.exchange(mnRequest, toSend, blockHint))
             .toFuture()
-            .thenApply(r -> (HttpResponse) new MicronautHttpResponse(client.jsonMapper, r, client.responseExecutor(r.code(), offloadExecutor)))
+            .thenApply(r -> (HttpResponse) new MicronautHttpResponse(client.jsonMapper, r, offloadExecutor))
             .exceptionallyCompose(e -> runResponseFilters(filterState, null, e))
             .thenCompose(r -> runResponseFilters(filterState, r, null));
     }

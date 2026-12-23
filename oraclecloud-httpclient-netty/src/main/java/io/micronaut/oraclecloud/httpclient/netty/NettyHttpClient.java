@@ -76,6 +76,12 @@ import static io.micronaut.oraclecloud.httpclient.netty.NettyClientProperties.OC
 @Internal
 final class NettyHttpClient implements HttpClient {
     /**
+     * Handles error responses that {@link #blockingIoExecutor} rejects. Never shut down. The queue is bounded because
+     * each task holds a response. The threads are daemons and stop when idle.
+     */
+    static final ThreadPoolExecutor FALLBACK_EXECUTOR = createFallbackExecutor();
+
+    /**
      * Default settings of {@link ClientConfiguration}. They are set by BaseClient,
      * so we ignore them if they are the default value.
      */
@@ -84,12 +90,6 @@ final class NettyHttpClient implements HttpClient {
     private static final boolean LEGACY_NETTY_CLIENT = Boolean.getBoolean("io.micronaut.oraclecloud.httpclient.netty.legacy-netty-client");
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
-
-    /**
-     * Runs callbacks that {@link #blockingIoExecutor} rejects. Never shut down, and the queue is unbounded so that it
-     * does not reject work. The threads are daemons and stop when idle.
-     */
-    private static final Executor FALLBACK_EXECUTOR = createFallbackExecutor();
 
     final boolean legacyNettyClient;
     final boolean hasContext;
@@ -187,8 +187,6 @@ final class NettyHttpClient implements HttpClient {
      */
     CompletionStage<HttpResponse> offload(CompletionStage<HttpResponse> stage, @Nullable Executor syncExecutor) {
         if (syncExecutor == null) {
-            // Complete this future in the executor task. With thenCompose and supplyAsync, the event loop would run the
-            // SDK callbacks if the task finished first.
             CompletableFuture<HttpResponse> result = new CompletableFuture<>();
             stage.whenComplete((response, failure) -> {
                 if (failure != null) {
@@ -196,16 +194,18 @@ final class NettyHttpClient implements HttpClient {
                     return;
                 }
                 try {
-                    Executor executor = responseExecutor(response.status(), null);
-                    if (executor == null) {
+                    int status = response.status();
+                    // same definition of success as in the SDK
+                    if ((status >= 200 && status < 300) || status == 304) {
                         result.complete(response);
                     } else {
-                        executor.execute(() -> result.complete(response));
+                        // Load the body first, so that the SDK can handle the error in a single executor task. It does
+                        // not have to wait for the body on the event loop.
+                        ((BufferableHttpResponse) response).bufferBody()
+                            .whenComplete((body, bodyFailure) -> completeOnExecutor(result, response));
                     }
                 } catch (Throwable t) {
-                    // the call must not hang, e.g. if no thread can be created
-                    result.completeExceptionally(t);
-                    response.close();
+                    fail(result, response, t);
                 }
             });
             return result;
@@ -215,40 +215,41 @@ final class NettyHttpClient implements HttpClient {
     }
 
     /**
-     * Get the executor for the callbacks of a response. For an async request, the SDK handles an error response in
-     * these callbacks, and refreshes the auth token with a blocking call after a 401.
+     * Complete an async call with an error response. The SDK handles the error in the callbacks of the future, and
+     * refreshes the auth token with a blocking call after a 401, so they must not run on the event loop.
      *
-     * @param status       The response status
-     * @param syncExecutor The executor of the sync caller, or {@code null} for an async request
-     * @return The executor, or {@code null} to stay on the event loop
+     * @param result   The future to complete
+     * @param response The error response, with a buffered body
      */
-    @Nullable
-    Executor responseExecutor(int status, @Nullable Executor syncExecutor) {
-        // same definition of success as in the SDK
-        if (syncExecutor != null || (status >= 200 && status < 300) || status == 304) {
-            return syncExecutor;
+    private void completeOnExecutor(CompletableFuture<HttpResponse> result, HttpResponse response) {
+        // Complete the future in the task, so that the callbacks cannot run on the current thread.
+        Runnable task = () -> result.complete(response);
+        try {
+            try {
+                blockingIoExecutor.execute(task);
+            } catch (RejectedExecutionException e) {
+                // the client was closed, or the executor is bounded and busy
+                FALLBACK_EXECUTOR.execute(task);
+            }
+        } catch (Throwable t) {
+            // Overloaded. This is not a 401 for the SDK, so it does not refresh the token.
+            fail(result, response, t);
         }
-        return this::executeBlocking;
     }
 
-    private static Executor createFallbackExecutor() {
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(8, 8, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+    private static void fail(CompletableFuture<HttpResponse> result, HttpResponse response, Throwable failure) {
+        result.completeExceptionally(failure);
+        response.close();
+    }
+
+    private static ThreadPoolExecutor createFallbackExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(8, 8, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(256), task -> {
             Thread thread = new Thread(task, "oci-client-callback");
             thread.setDaemon(true);
             return thread;
         });
         executor.allowCoreThreadTimeOut(true);
         return executor;
-    }
-
-    private void executeBlocking(Runnable task) {
-        try {
-            blockingIoExecutor.execute(task);
-        } catch (RejectedExecutionException e) {
-            // The client was closed or the executor is bounded and busy, but the call still has to complete. The current
-            // thread can be an event loop.
-            FALLBACK_EXECUTOR.execute(task);
-        }
     }
 
     String baseUri() {
