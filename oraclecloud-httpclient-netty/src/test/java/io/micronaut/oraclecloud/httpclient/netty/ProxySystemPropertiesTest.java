@@ -147,13 +147,18 @@ class ProxySystemPropertiesTest {
     @Test
     void httpsProxyTypeIsRefused() {
         SystemProperty systemPropertyHost = new SystemProperty(P_HOST, "proxy.example");
-        SystemProperty systemPropertyType = new SystemProperty(P_TYPE, "https");
         SystemProperty systemPropertyPass = new SystemProperty(P_PASS, "pass");
         try {
-            assertHttpsProxyIsRefused();
+            for (String type : List.of("https", "HTTPS", " https ", "\u0001https", "\u2003https")) {
+                SystemProperty systemPropertyType = new SystemProperty(P_TYPE, type);
+                try {
+                    assertHttpsProxyIsRefused();
+                } finally {
+                    systemPropertyType.restore();
+                }
+            }
         } finally {
             systemPropertyHost.restore();
-            systemPropertyType.restore();
             systemPropertyPass.restore();
         }
     }
