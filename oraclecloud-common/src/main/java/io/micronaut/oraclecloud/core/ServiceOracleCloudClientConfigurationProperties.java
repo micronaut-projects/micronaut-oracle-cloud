@@ -113,6 +113,11 @@ public final class ServiceOracleCloudClientConfigurationProperties extends Abstr
     @ConfigurationProperties("ssl")
     public static class ServiceOracleCloudClientSslClientConfiguration extends AbstractClientSslConfiguration {
 
+        public ServiceOracleCloudClientSslClientConfiguration() {
+            // Enable by default, like for oci.client.ssl. Otherwise, any ssl option for a service disables TLS.
+            this.setEnabled(true);
+        }
+
         /**
          * Sets the key configuration.
          *
