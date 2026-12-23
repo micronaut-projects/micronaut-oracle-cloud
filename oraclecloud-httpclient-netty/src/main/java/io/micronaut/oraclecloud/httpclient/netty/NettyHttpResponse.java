@@ -37,6 +37,11 @@ import java.util.function.Function;
 
 @Deprecated
 final class NettyHttpResponse implements BufferableHttpResponse {
+    /**
+     * Maximum size of the body of an error response that is loaded by {@link #bufferBody()}.
+     */
+    static final int MAX_ERROR_BODY_SIZE = 1024 * 1024;
+
     private final JsonMapper jsonMapper;
     private final io.netty.handler.codec.http.HttpResponse nettyResponse;
     private final LimitedBufferingBodyHandler limitedBufferingBodyHandler;
@@ -69,7 +74,7 @@ final class NettyHttpResponse implements BufferableHttpResponse {
 
     @Override
     public CompletableFuture<?> bufferBody() {
-        bufferedBody = bodyAsBuffer().thenApply(buf -> {
+        bufferedBody = bodyAsBuffer(MAX_ERROR_BODY_SIZE).thenApply(buf -> {
             try {
                 return ByteBufUtil.getBytes(buf);
             } finally {
@@ -92,6 +97,10 @@ final class NettyHttpResponse implements BufferableHttpResponse {
      * requested previously as another type.
      */
     private CompletableFuture<ByteBuf> bodyAsBuffer() {
+        return bodyAsBuffer(Integer.MAX_VALUE);
+    }
+
+    private CompletableFuture<ByteBuf> bodyAsBuffer(int maxSize) {
         if (bufferedBody != null) {
             return bufferedBody.thenApply(Unpooled::wrappedBuffer);
         }
@@ -99,7 +108,7 @@ final class NettyHttpResponse implements BufferableHttpResponse {
         if (undecidedBodyHandler.hasDecided()) {
             buffer = limitedBufferingBodyHandler.getFuture().thenApply(ByteBuf::retain);
         } else {
-            buffer = undecidedBodyHandler.asBuffer();
+            buffer = undecidedBodyHandler.asBuffer(maxSize);
         }
         return buffer;
     }

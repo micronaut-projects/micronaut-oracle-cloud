@@ -35,6 +35,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -54,6 +55,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -70,6 +72,7 @@ class AsyncTokenRefreshEventLoopTest {
     private volatile CountDownLatch holdUnauthorized = new CountDownLatch(0);
     private ExecutorService upstreamExecutor;
     private HttpServer upstream;
+    private final List<Integer> clientPorts = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void startUpstream() throws IOException {
@@ -93,6 +96,16 @@ class AsyncTokenRefreshEventLoopTest {
             await(holdUnauthorized);
             exchange.getResponseBody().write(body);
             exchange.close();
+        });
+        upstream.createContext("/large", exchange -> {
+            clientPorts.add(exchange.getRemoteAddress().getPort());
+            // /large/{json|text}/{size}
+            String[] path = exchange.getRequestURI().getPath().split("/");
+            boolean json = path[2].equals("json");
+            String prefix = json ? "{\"code\":\"NotAuthenticated\",\"message\":\"" : "";
+            String suffix = json ? "\"}" : "";
+            String padding = "x".repeat(Integer.parseInt(path[3]) - prefix.length() - suffix.length());
+            respond(exchange, refreshed ? 200 : 401, json ? "application/json" : "text/plain", refreshed ? "" : prefix + padding + suffix);
         });
         upstream.createContext("/unauthorized-text", failUntilRefreshed(exchange ->
             respond(exchange, 401, "text/plain", "expired")));
@@ -217,6 +230,43 @@ class AsyncTokenRefreshEventLoopTest {
             assertNotOnEventLoop(context, provider);
         } finally {
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void legacyErrorBodyAtLimit() throws Exception {
+        BmcException json = checkLargeErrorBody("json", NettyHttpResponse.MAX_ERROR_BODY_SIZE, true);
+        assertEquals("NotAuthenticated", json.getServiceCode());
+        checkLargeErrorBody("text", NettyHttpResponse.MAX_ERROR_BODY_SIZE, true);
+    }
+
+    @Test
+    void legacyErrorBodyOverLimit() throws Exception {
+        BmcException json = checkLargeErrorBody("json", NettyHttpResponse.MAX_ERROR_BODY_SIZE + 1, false);
+        assertNotEquals("NotAuthenticated", json.getServiceCode());
+        checkLargeErrorBody("text", NettyHttpResponse.MAX_ERROR_BODY_SIZE + 1, false);
+        // more data that the client does not read
+        checkLargeErrorBody("text", 4 * NettyHttpResponse.MAX_ERROR_BODY_SIZE, false);
+    }
+
+    private BmcException checkLargeErrorBody(String type, int size, boolean connectionReused) throws Exception {
+        String path = "/large/" + type + "/" + size;
+        refreshed = false;
+        clientPorts.clear();
+        try (ApplicationContext context = context(1, true);
+             HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(upstreamUri("127.0.0.1")).build()) {
+            ExecutionException e = assertThrows(ExecutionException.class, () -> call(client, path, null).get(10, TimeUnit.SECONDS));
+            BmcException failure = assertInstanceOf(BmcException.class, e.getCause());
+            assertEquals(401, failure.getStatusCode());
+
+            // the client still works, and refreshes the token off the event loop
+            RefreshingProvider provider = new RefreshingProvider(() -> { });
+            assertEquals(200, call(client, path, provider).get(10, TimeUnit.SECONDS).get__httpStatusCode__());
+            assertEquals(1, provider.threads.size());
+            assertNotOnEventLoop(context, provider);
+            assertEquals(3, clientPorts.size());
+            assertEquals(connectionReused ? 1 : 3, new HashSet<>(clientPorts).size(), "Connections: " + clientPorts);
+            return failure;
         }
     }
 
