@@ -134,7 +134,7 @@ java \
  -jar app.jar
 ----
 
-NOTE: TLS connections to the proxy are not supported. An `https` proxy URI or type is refused with an error when the client is created. Use an `http` or `socks5` proxy instead.
+NOTE: TLS connections to the proxy are not supported. An `https` proxy URI or type is refused with an error when the client is created. Use an `http` or `socks5` proxy instead. The connection to such a proxy, including the proxy credentials, is not encrypted, even if the destination uses HTTPS.
 
 NOTE: For managed clients (obtained from Micronaut DI), configure proxy using standard Micronaut HTTP client configuration (for example `micronaut.http.services.*` or `oci.client.*`), not system properties.
 
