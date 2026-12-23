@@ -1,5 +1,7 @@
 package io.micronaut.oraclecloud.httpclient.netty;
 
+import com.oracle.bmc.http.client.HttpClientBuilder;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProxySystemPropertiesTest {
@@ -121,6 +124,36 @@ class ProxySystemPropertiesTest {
         systemPropertyHost.restore();
         systemPropertyPort.restore();
         systemPropertyNph.restore();
+    }
+
+    @Test
+    void httpsProxyUriIsRefused() {
+        SystemProperty systemProperty = new SystemProperty(P_PROXY, "HTTPS://user:pass@proxy.example:443");
+        try {
+            assertHttpsProxyIsRefused();
+        } finally {
+            systemProperty.restore();
+        }
+    }
+
+    @Test
+    void httpsProxyTypeIsRefused() {
+        SystemProperty systemPropertyHost = new SystemProperty(P_HOST, "proxy.example");
+        SystemProperty systemPropertyType = new SystemProperty(P_TYPE, "https");
+        SystemProperty systemPropertyPass = new SystemProperty(P_PASS, "pass");
+        try {
+            assertHttpsProxyIsRefused();
+        } finally {
+            systemPropertyHost.restore();
+            systemPropertyType.restore();
+            systemPropertyPass.restore();
+        }
+    }
+
+    private static void assertHttpsProxyIsRefused() {
+        HttpClientBuilder builder = new NettyHttpProvider().newBuilder().baseUri(URI.create("https://service.external"));
+        ConfigurationException e = assertThrows(ConfigurationException.class, builder::build);
+        assertFalse(e.getMessage().contains("pass"), "The message must not contain the credentials");
     }
 
     static class SystemProperty {
