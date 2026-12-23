@@ -28,6 +28,7 @@ import io.micronaut.core.order.OrderUtil;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
+import io.micronaut.http.client.exceptions.HttpClientException;
 import io.micronaut.http.client.exceptions.ResponseClosedException;
 import io.micronaut.http.client.netty.ConnectionManager;
 import io.micronaut.http.client.netty.DefaultHttpClient;
@@ -36,6 +37,7 @@ import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.ChannelException;
 import io.netty.handler.codec.PrematureChannelClosureException;
+import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -195,9 +197,17 @@ final class NettyHttpClient implements HttpClient {
     @Override
     public boolean isProcessingException(Exception e) {
         // these exceptions will allow the client to retry the request
+        // Connect and TLS handshake failures are wrapped in a HttpClientException. The SDK retry code checks the causes
+        // itself, but its circuit breaker only checks the outer exception.
+        return isTransient(e) || (e instanceof HttpClientException && isTransient(e.getCause()));
+    }
+
+    private static boolean isTransient(@Nullable Throwable e) {
         return e instanceof JacksonException ||
             e instanceof PrematureChannelClosureException ||
             e instanceof ChannelException ||
+            // not SSLException in general, because e.g. an untrusted certificate is a permanent failure
+            e instanceof SslHandshakeTimeoutException ||
             e instanceof io.micronaut.http.client.exceptions.ReadTimeoutException ||
             e instanceof ResponseClosedException ||
             e instanceof SocketException;
