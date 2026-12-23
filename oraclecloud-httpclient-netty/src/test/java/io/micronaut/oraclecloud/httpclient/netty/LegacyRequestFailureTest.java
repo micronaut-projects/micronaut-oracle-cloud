@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -195,6 +196,9 @@ class LegacyRequestFailureTest {
                 while (!reader.readLine().isEmpty()) {
                     // skip the request head
                 }
+                // the copy must hold on to the body until the server asks for it
+                assertFalse(reader.ready());
+                assertEquals(2, body.refCnt());
                 socket.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 char[] received = new char[6];
                 for (int n = 0; n < received.length;) {
