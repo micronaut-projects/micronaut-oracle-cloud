@@ -64,7 +64,10 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -82,6 +85,12 @@ final class NettyHttpClient implements HttpClient {
     private static final boolean LEGACY_NETTY_CLIENT = Boolean.getBoolean("io.micronaut.oraclecloud.httpclient.netty.legacy-netty-client");
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
+
+    /**
+     * Runs callbacks that {@link #blockingIoExecutor} rejects. Never shut down, and the queue is unbounded so that it
+     * does not reject work. The threads are daemons and stop when idle.
+     */
+    private static final Executor FALLBACK_EXECUTOR = createFallbackExecutor();
 
     final boolean legacyNettyClient;
     final boolean hasContext;
@@ -180,10 +189,28 @@ final class NettyHttpClient implements HttpClient {
      */
     CompletionStage<HttpResponse> offload(CompletionStage<HttpResponse> stage, @Nullable Executor syncExecutor) {
         if (syncExecutor == null) {
-            return stage.thenCompose(response -> {
-                Executor executor = responseExecutor(response.status(), null);
-                return executor == null ? CompletableFuture.completedFuture(response) : CompletableFuture.supplyAsync(() -> response, executor);
+            // Complete this future in the executor task. With thenCompose and supplyAsync, the event loop would run the
+            // SDK callbacks if the task finished first.
+            CompletableFuture<HttpResponse> result = new CompletableFuture<>();
+            stage.whenComplete((response, failure) -> {
+                if (failure != null) {
+                    result.completeExceptionally(failure);
+                    return;
+                }
+                try {
+                    Executor executor = responseExecutor(response.status(), null);
+                    if (executor == null) {
+                        result.complete(response);
+                    } else {
+                        executor.execute(() -> result.complete(response));
+                    }
+                } catch (Throwable t) {
+                    // the call must not hang, e.g. if no thread can be created
+                    result.completeExceptionally(t);
+                    response.close();
+                }
             });
+            return result;
         }
         // Failed stages must also use the sync caller: OCI retry callbacks can sleep.
         return stage.exceptionallyComposeAsync(CompletableFuture::failedFuture, syncExecutor);
@@ -206,12 +233,23 @@ final class NettyHttpClient implements HttpClient {
         return this::executeBlocking;
     }
 
+    private static Executor createFallbackExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(8, 8, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+            Thread thread = new Thread(task, "oci-client-callback");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
     private void executeBlocking(Runnable task) {
         try {
             blockingIoExecutor.execute(task);
         } catch (RejectedExecutionException e) {
-            // the client was closed, but the call still has to complete
-            task.run();
+            // The client was closed or the executor is bounded and busy, but the call still has to complete. The current
+            // thread can be an event loop.
+            FALLBACK_EXECUTOR.execute(task);
         }
     }
 

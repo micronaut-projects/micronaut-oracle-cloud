@@ -4,6 +4,7 @@ import com.oracle.bmc.auth.AbstractAuthenticationDetailsProvider;
 import com.oracle.bmc.auth.RefreshableOnNotAuthenticatedProvider;
 import com.oracle.bmc.http.client.HttpClient;
 import com.oracle.bmc.http.client.HttpProvider;
+import com.oracle.bmc.http.client.HttpResponse;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.internal.ClientCall;
 import com.oracle.bmc.model.BmcException;
@@ -22,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -38,6 +40,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,7 +57,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Timeout(60)
 class AsyncTokenRefreshEventLoopTest {
     private static final Logger LOG = LoggerFactory.getLogger(AsyncTokenRefreshEventLoopTest.class);
-    private static final long REFRESH_MILLIS = 2000;
 
     private volatile boolean refreshed;
     private volatile CountDownLatch holdUnauthorized = new CountDownLatch(0);
@@ -122,14 +126,77 @@ class AsyncTokenRefreshEventLoopTest {
 
     @Test
     void failureIsReportedAfterExecutorShutdown() throws Exception {
-        holdUnauthorized = new CountDownLatch(1);
-        try (HttpClient client = new NettyHttpProvider().newBuilder().baseUri(upstreamUri("127.0.0.1")).build()) {
-            Future<ManagedBlockingTest.FakeResponse> call = call(client, "/unauthorized-json", null);
-            ((NettyHttpClient) client).blockingIoExecutor.shutdown();
-            holdUnauthorized.countDown();
-            ExecutionException e = assertThrows(ExecutionException.class, () -> call.get(10, TimeUnit.SECONDS));
-            assertEquals(401, assertInstanceOf(BmcException.class, e.getCause()).getStatusCode());
+        ExecutorService executor = Executors.newCachedThreadPool();
+        checkRejectedCallback(executor, executor::shutdown);
+    }
+
+    @Test
+    void failureIsReportedWhenExecutorIsBusy() throws Exception {
+        ExecutorService executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>());
+        CountDownLatch finish = new CountDownLatch(1);
+        try {
+            checkRejectedCallback(executor, () -> executor.execute(() -> await(finish)));
+        } finally {
+            finish.countDown();
         }
+    }
+
+    private void checkRejectedCallback(ExecutorService executor, Runnable makeReject) throws Exception {
+        holdUnauthorized = new CountDownLatch(1);
+        try (ApplicationContext context = context(1, false);
+             HttpClient client = client(context, executor)) {
+            RefreshingProvider provider = new RefreshingProvider(() -> { });
+            Future<ManagedBlockingTest.FakeResponse> failing = call(client, "/unauthorized-json", null);
+            Future<ManagedBlockingTest.FakeResponse> refreshing = call(client, "/unauthorized-json", provider);
+            makeReject.run();
+            assertThrows(RejectedExecutionException.class, () -> executor.execute(() -> { }));
+            holdUnauthorized.countDown();
+            ExecutionException e = assertThrows(ExecutionException.class, () -> failing.get(10, TimeUnit.SECONDS));
+            assertEquals(401, assertInstanceOf(BmcException.class, e.getCause()).getStatusCode());
+            assertEquals(200, refreshing.get(10, TimeUnit.SECONDS).get__httpStatusCode__());
+            assertNotOnEventLoop(context, provider);
+        } finally {
+            holdUnauthorized.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * The callbacks must stay on the worker if it finishes before {@link java.util.concurrent.Executor#execute} returns
+     * to the event loop.
+     */
+    @Test
+    void workerFinishesBeforeExecuteReturns() throws Exception {
+        try (ExecutorService executor = new CompletingExecutor();
+             ApplicationContext context = context(1, false);
+             HttpClient client = client(context, executor)) {
+            HttpResponse response = (HttpResponse) Proxy.newProxyInstance(
+                HttpResponse.class.getClassLoader(),
+                new Class<?>[]{HttpResponse.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("status")) {
+                        return 401;
+                    }
+                    throw new UnsupportedOperationException(method.toString());
+                });
+            CompletableFuture<HttpResponse> stage = new CompletableFuture<>();
+            CompletableFuture<Thread> callbackThread = new CompletableFuture<>();
+            ((NettyHttpClient) client).offload(stage, null)
+                .whenComplete((r, e) -> callbackThread.complete(Thread.currentThread()));
+            EventExecutor loop = context.getBean(EventLoopGroup.class).next();
+            loop.submit(() -> stage.complete(response)).get(10, TimeUnit.SECONDS);
+            assertFalse(loop.inEventLoop(callbackThread.get(10, TimeUnit.SECONDS)), "The callback ran on the event loop");
+
+            // the same ordering for the response and its body in a full call
+            RefreshingProvider provider = new RefreshingProvider(() -> { });
+            assertEquals(200, call(client, "/unauthorized-json", provider).get(10, TimeUnit.SECONDS).get__httpStatusCode__());
+            assertNotOnEventLoop(context, provider);
+        }
+    }
+
+    private HttpClient client(ApplicationContext context, ExecutorService executor) {
+        return new ManagedNettyHttpProvider(context.getBean(io.micronaut.http.client.HttpClient.class), executor, null)
+            .newBuilder().baseUri(upstreamUri("127.0.0.1")).build();
     }
 
     private void checkRefresh(String path, boolean legacy) throws Exception {
@@ -139,21 +206,24 @@ class AsyncTokenRefreshEventLoopTest {
             server.start();
             // the server shares the only event loop with the client
             URI health = server.getURI().resolve("/health");
-            healthMillis(health);
+            assertEquals(200, healthStatus(health));
 
             CountDownLatch refreshing = new CountDownLatch(1);
+            CountDownLatch finishRefresh = new CountDownLatch(1);
             RefreshingProvider provider = new RefreshingProvider(() -> {
                 refreshing.countDown();
-                Thread.sleep(REFRESH_MILLIS);
+                assertTrue(finishRefresh.await(30, TimeUnit.SECONDS));
             });
             CompletableFuture<ManagedBlockingTest.FakeResponse> call = call(client, path, provider);
-            assertTrue(refreshing.await(10, TimeUnit.SECONDS), "The token was not refreshed");
-            long healthMillis = healthMillis(health);
-
+            try {
+                assertTrue(refreshing.await(10, TimeUnit.SECONDS), "The token was not refreshed");
+                // times out if the refresh blocks the event loop
+                assertEquals(200, healthStatus(health));
+            } finally {
+                finishRefresh.countDown();
+            }
             assertEquals(200, call.get(10, TimeUnit.SECONDS).get__httpStatusCode__());
-            LOG.info("path={} legacy={} refresh={} health={}ms", path, legacy, provider.threads, healthMillis);
             assertNotOnEventLoop(context, provider);
-            assertTrue(healthMillis < REFRESH_MILLIS / 2, "The event loop was blocked for " + healthMillis + "ms");
         }
     }
 
@@ -187,7 +257,7 @@ class AsyncTokenRefreshEventLoopTest {
         RefreshingProvider provider = new RefreshingProvider(() -> {
             bothFailed.await(5, TimeUnit.SECONDS);
             if (Thread.currentThread() == tokenLoopThread) {
-                locked.await();
+                assertTrue(locked.await(10, TimeUnit.SECONDS));
             }
             synchronized (lock) {
                 locked.countDown();
@@ -259,17 +329,15 @@ class AsyncTokenRefreshEventLoopTest {
             .callSync();
     }
 
-    private static long healthMillis(URI health) throws IOException {
-        long started = System.nanoTime();
+    private static int healthStatus(URI health) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) health.toURL().openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(10_000);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
         try {
-            assertEquals(200, connection.getResponseCode());
+            return connection.getResponseCode();
         } finally {
             connection.disconnect();
         }
-        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
     }
 
     private URI upstreamUri(String host) {
@@ -299,6 +367,32 @@ class AsyncTokenRefreshEventLoopTest {
             latch.await();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Executor whose {@link #execute} returns after the task has finished on another thread.
+     */
+    private static final class CompletingExecutor extends ThreadPoolExecutor {
+        CompletingExecutor() {
+            super(0, Integer.MAX_VALUE, 10, TimeUnit.SECONDS, new SynchronousQueue<>());
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            CountDownLatch done = new CountDownLatch(1);
+            super.execute(() -> {
+                try {
+                    command.run();
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                assertTrue(done.await(10, TimeUnit.SECONDS), "The task did not finish");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
