@@ -418,7 +418,7 @@ final class NettyHttpRequest implements HttpRequest {
                                     skipLast = true;
                                 }
                             } else {
-                                future.complete(new NettyHttpResponse(client.jsonMapper, response, limitedBufferingBodyHandler, undecidedBodyHandler, client.responseExecutor(response.status().code(), offloadExecutor)));
+                                future.complete(new NettyHttpResponse(client.jsonMapper, response, limitedBufferingBodyHandler, undecidedBodyHandler, offloadExecutor));
                                 ctx.pipeline().remove(this);
                             }
 

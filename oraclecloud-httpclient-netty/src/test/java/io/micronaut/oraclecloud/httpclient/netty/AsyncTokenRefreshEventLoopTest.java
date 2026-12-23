@@ -4,6 +4,7 @@ import com.oracle.bmc.auth.AbstractAuthenticationDetailsProvider;
 import com.oracle.bmc.auth.RefreshableOnNotAuthenticatedProvider;
 import com.oracle.bmc.http.client.HttpClient;
 import com.oracle.bmc.http.client.HttpProvider;
+import com.oracle.bmc.http.client.HttpRequest;
 import com.oracle.bmc.http.client.HttpResponse;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.internal.ClientCall;
@@ -12,7 +13,11 @@ import com.oracle.bmc.responses.AsyncHandler;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.http.client.RawHttpClientRegistry;
+import io.micronaut.oraclecloud.serde.OciSerdeConfiguration;
+import io.micronaut.oraclecloud.serde.OciSerializationConfiguration;
 import io.micronaut.runtime.server.EmbeddedServer;
+import io.micronaut.serde.ObjectMapper;
 import io.netty.channel.EventLoopGroup;
 import io.netty.util.concurrent.EventExecutor;
 import org.junit.jupiter.api.AfterEach;
@@ -44,12 +49,14 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The OCI SDK refreshes the auth token with a blocking call from the callback of a failed async request.
@@ -57,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Timeout(60)
 class AsyncTokenRefreshEventLoopTest {
     private static final Logger LOG = LoggerFactory.getLogger(AsyncTokenRefreshEventLoopTest.class);
+    private static final String UNAUTHORIZED_BODY = "{\"code\":\"NotAuthenticated\",\"message\":\"expired\"}";
 
     private volatile boolean refreshed;
     private volatile CountDownLatch holdUnauthorized = new CountDownLatch(0);
@@ -71,8 +79,21 @@ class AsyncTokenRefreshEventLoopTest {
         upstream.createContext("/token", exchange -> respond(exchange, 200, "application/json", "{}"));
         upstream.createContext("/unauthorized-json", failUntilRefreshed(exchange -> {
             await(holdUnauthorized);
-            respond(exchange, 401, "application/json", "{\"code\":\"NotAuthenticated\",\"message\":\"expired\"}");
+            respond(exchange, 401, "application/json", UNAUTHORIZED_BODY);
         }));
+        upstream.createContext("/always-unauthorized", exchange -> {
+            await(holdUnauthorized);
+            respond(exchange, 401, "application/json", UNAUTHORIZED_BODY);
+        });
+        upstream.createContext("/delayed-body", exchange -> {
+            byte[] body = UNAUTHORIZED_BODY.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(401, body.length);
+            exchange.getResponseBody().flush();
+            await(holdUnauthorized);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         upstream.createContext("/unauthorized-text", failUntilRefreshed(exchange ->
             respond(exchange, 401, "text/plain", "expired")));
         upstream.start();
@@ -144,9 +165,9 @@ class AsyncTokenRefreshEventLoopTest {
     private void checkRejectedCallback(ExecutorService executor, Runnable makeReject) throws Exception {
         holdUnauthorized = new CountDownLatch(1);
         try (ApplicationContext context = context(1, false);
-             HttpClient client = client(context, executor)) {
+             HttpClient client = client(context, executor, false, List.of())) {
             RefreshingProvider provider = new RefreshingProvider(() -> { });
-            Future<ManagedBlockingTest.FakeResponse> failing = call(client, "/unauthorized-json", null);
+            Future<ManagedBlockingTest.FakeResponse> failing = call(client, "/always-unauthorized", null);
             Future<ManagedBlockingTest.FakeResponse> refreshing = call(client, "/unauthorized-json", provider);
             makeReject.run();
             assertThrows(RejectedExecutionException.class, () -> executor.execute(() -> { }));
@@ -167,15 +188,18 @@ class AsyncTokenRefreshEventLoopTest {
      */
     @Test
     void workerFinishesBeforeExecuteReturns() throws Exception {
-        try (ExecutorService executor = new CompletingExecutor();
-             ApplicationContext context = context(1, false);
-             HttpClient client = client(context, executor)) {
+        ExecutorService executor = new CompletingExecutor();
+        try (ApplicationContext context = context(1, false);
+             HttpClient client = client(context, executor, false, List.of())) {
             HttpResponse response = (HttpResponse) Proxy.newProxyInstance(
-                HttpResponse.class.getClassLoader(),
-                new Class<?>[]{HttpResponse.class},
+                BufferableHttpResponse.class.getClassLoader(),
+                new Class<?>[]{BufferableHttpResponse.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("status")) {
                         return 401;
+                    }
+                    if (method.getName().equals("bufferBody")) {
+                        return CompletableFuture.completedFuture(null);
                     }
                     throw new UnsupportedOperationException(method.toString());
                 });
@@ -191,12 +215,107 @@ class AsyncTokenRefreshEventLoopTest {
             RefreshingProvider provider = new RefreshingProvider(() -> { });
             assertEquals(200, call(client, "/unauthorized-json", provider).get(10, TimeUnit.SECONDS).get__httpStatusCode__());
             assertNotOnEventLoop(context, provider);
+        } finally {
+            executor.shutdownNow();
         }
     }
 
-    private HttpClient client(ApplicationContext context, ExecutorService executor) {
-        return new ManagedNettyHttpProvider(context.getBean(io.micronaut.http.client.HttpClient.class), executor, null)
-            .newBuilder().baseUri(upstreamUri("127.0.0.1")).build();
+    @Test
+    void overflowBeforeResponse() throws Exception {
+        checkOverflow("/always-unauthorized", false);
+    }
+
+    @Test
+    void overflowBeforeBody() throws Exception {
+        checkOverflow("/delayed-body", false);
+    }
+
+    @Test
+    void legacyOverflowBeforeResponse() throws Exception {
+        checkOverflow("/always-unauthorized", true);
+    }
+
+    @Test
+    void legacyOverflowBeforeBody() throws Exception {
+        checkOverflow("/delayed-body", true);
+    }
+
+    /**
+     * When no executor accepts the error response, the call fails. The SDK must not refresh the token on the event loop.
+     */
+    private void checkOverflow(String path, boolean legacy) throws Exception {
+        holdUnauthorized = new CountDownLatch(1);
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        CountDownLatch headersReceived = new CountDownLatch(1);
+        ExecutorService executor = Executors.newCachedThreadPool();
+        executor.shutdown();
+        try (ApplicationContext context = context(1, legacy);
+             HttpClient client = client(context, executor, legacy, List.of(new HeadersFilter(headersReceived)))) {
+            RefreshingProvider provider = new RefreshingProvider(() -> { });
+            Future<ManagedBlockingTest.FakeResponse> call = call(client, path, provider);
+            if (path.equals("/delayed-body")) {
+                assertTrue(headersReceived.await(10, TimeUnit.SECONDS));
+                // wait until the event loop is done with the headers
+                context.getBean(EventLoopGroup.class).next().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            }
+            fillFallbackExecutor(releaseWorkers);
+            holdUnauthorized.countDown();
+            ExecutionException e = assertThrows(ExecutionException.class, () -> call.get(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), provider.threads);
+            Throwable cause = e;
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            assertInstanceOf(RejectedExecutionException.class, cause);
+        } finally {
+            holdUnauthorized.countDown();
+            releaseWorkers.countDown();
+            // the executor is shared with the other tests
+            CountDownLatch drained = new CountDownLatch(1);
+            while (drained.getCount() > 0) {
+                try {
+                    NettyHttpClient.FALLBACK_EXECUTOR.execute(drained::countDown);
+                    assertTrue(drained.await(10, TimeUnit.SECONDS));
+                } catch (RejectedExecutionException e) {
+                    Thread.onSpinWait();
+                }
+            }
+        }
+    }
+
+    private static void fillFallbackExecutor(CountDownLatch releaseWorkers) {
+        ThreadPoolExecutor executor = NettyHttpClient.FALLBACK_EXECUTOR;
+        AtomicInteger busyWorkers = new AtomicInteger();
+        int accepted = 0;
+        while (accepted < 10_000) {
+            // check before execute: a worker that starts later takes a task from the queue and makes room
+            boolean allBusy = busyWorkers.get() == executor.getMaximumPoolSize();
+            try {
+                executor.execute(() -> {
+                    busyWorkers.incrementAndGet();
+                    await(releaseWorkers);
+                });
+                accepted++;
+            } catch (RejectedExecutionException e) {
+                if (allBusy) {
+                    return;
+                }
+                Thread.onSpinWait();
+            }
+        }
+        fail("The fallback executor is not bounded");
+    }
+
+    private HttpClient client(ApplicationContext context, ExecutorService executor, boolean legacy, List<OciNettyClientFilter<?>> filters) {
+        return new ManagedNettyHttpProvider(
+            context.getBean(RawHttpClientRegistry.class),
+            executor,
+            context.getBean(ObjectMapper.class),
+            context.getBean(OciSerdeConfiguration.class),
+            context.getBean(OciSerializationConfiguration.class),
+            filters,
+            new OciNettyConfiguration(legacy, false)
+        ).newBuilder().baseUri(upstreamUri("127.0.0.1")).build();
     }
 
     private void checkRefresh(String path, boolean legacy) throws Exception {
@@ -393,6 +512,19 @@ class AsyncTokenRefreshEventLoopTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private record HeadersFilter(CountDownLatch headersReceived) implements OciNettyClientFilter<String> {
+        @Override
+        public String beforeRequest(HttpRequest request) {
+            return "";
+        }
+
+        @Override
+        public HttpResponse afterResponse(HttpRequest request, HttpResponse response, Throwable throwable, String context) {
+            headersReceived.countDown();
+            return response;
         }
     }
 
