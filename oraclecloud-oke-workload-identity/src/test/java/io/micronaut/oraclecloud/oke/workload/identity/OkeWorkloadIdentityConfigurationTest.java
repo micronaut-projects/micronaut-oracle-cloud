@@ -12,6 +12,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -23,6 +24,9 @@ public class OkeWorkloadIdentityConfigurationTest {
     OkeWorkloadIdentityConfiguration configuration;
 
     @Inject
+    OkeHttpClientConfiguration okeHttpClientConfiguration;
+
+    @Inject
     Provider<BasicAuthenticationDetailsProvider> detailsProvider;
 
     @Test
@@ -32,6 +36,11 @@ public class OkeWorkloadIdentityConfigurationTest {
         BasicAuthenticationDetailsProvider target = ((InterceptedProxy<BasicAuthenticationDetailsProvider>) basicAuthenticationDetailsProvider).interceptedTarget();
         assertTrue(target instanceof OkeWorkloadIdentityAuthenticationDetailsProvider);
         ((OkeWorkloadIdentityAuthenticationDetailsProvider) target).refresh();
+    }
+
+    @Test
+    void redirectsAreNotFollowedByDefault() {
+        assertFalse(okeHttpClientConfiguration.isFollowRedirects());
     }
 
     @MockBean(BasicAuthenticationDetailsProvider.class)

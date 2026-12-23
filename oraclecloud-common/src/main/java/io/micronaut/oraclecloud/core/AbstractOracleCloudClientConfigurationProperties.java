@@ -60,6 +60,8 @@ public abstract class AbstractOracleCloudClientConfigurationProperties extends H
         HttpClientConfiguration httpClientConfiguration
     ) {
         super(httpClientConfiguration);
+        // SDK requests are signed for one host and path, so a redirected request has no valid signature
+        setFollowRedirects(false);
         retryBuilder.delayStrategy(RetryConfiguration.SDK_DEFAULT_RETRY_CONFIGURATION.getDelayStrategy());
         retryBuilder.retryCondition(RetryConfiguration.SDK_DEFAULT_RETRY_CONFIGURATION.getRetryCondition());
         retryBuilder.terminationStrategy(RetryConfiguration.SDK_DEFAULT_RETRY_CONFIGURATION.getTerminationStrategy());

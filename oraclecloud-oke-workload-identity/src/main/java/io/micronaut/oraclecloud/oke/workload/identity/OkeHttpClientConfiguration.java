@@ -27,4 +27,11 @@ import io.micronaut.http.client.DefaultHttpClientConfiguration;
 public class OkeHttpClientConfiguration extends DefaultHttpClientConfiguration {
     public static final String PREFIX = "micronaut.http.oci-oke.client";
 
+    /**
+     * Creates a configuration that does not follow redirects by default, like the other OCI clients.
+     */
+    public OkeHttpClientConfiguration() {
+        setFollowRedirects(false);
+    }
+
 }
