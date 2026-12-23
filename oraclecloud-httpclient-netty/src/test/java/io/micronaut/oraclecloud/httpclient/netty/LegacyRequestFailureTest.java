@@ -163,11 +163,12 @@ class LegacyRequestFailureTest {
     }
 
     private static void checkMissingContinue(String response) throws Exception {
-        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              ApplicationContext ctx = ApplicationContext.run(Map.of("oci.netty.legacy-netty-client", true));
              HttpClient client = ctx.getBean(HttpProvider.class).newBuilder()
                  .baseUri(URI.create("http://127.0.0.1:" + server.getLocalPort()))
                  .build()) {
+            server.setSoTimeout(10_000);
             HttpRequest request = client.createRequest(Method.POST)
                 .header("Expect", "100-continue")
                 .body("abcdef");
@@ -175,6 +176,7 @@ class LegacyRequestFailureTest {
 
             CompletableFuture<HttpResponse> future = request.copy().execute().toCompletableFuture();
             try (Socket socket = server.accept()) {
+                socket.setSoTimeout(10_000);
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
                 while (!reader.readLine().isEmpty()) {
                     // skip the request head
@@ -201,7 +203,7 @@ class LegacyRequestFailureTest {
     }
 
     private static URI refusingUri() throws Exception {
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             return URI.create("http://127.0.0.1:" + socket.getLocalPort());
         }
     }
