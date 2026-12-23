@@ -27,9 +27,10 @@ import java.util.concurrent.CompletableFuture;
 interface BufferableHttpResponse extends HttpResponse {
     /**
      * Load the whole body into memory. The body methods return completed stages after this, and repeat the failure if
-     * the body could not be read. Must be called at most once, before the response is passed on.
+     * the body could not be read. Must be called at most once, before the response is passed on. The response must be
+     * closed to release the body.
      *
      * @return Future that completes when the body is available or could not be read
      */
-    CompletableFuture<?> bufferBody();
+    CompletableFuture<Void> bufferBody();
 }

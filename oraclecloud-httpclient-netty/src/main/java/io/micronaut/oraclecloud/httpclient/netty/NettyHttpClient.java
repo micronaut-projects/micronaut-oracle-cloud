@@ -197,7 +197,7 @@ final class NettyHttpClient implements HttpClient {
                     int status = response.status();
                     // same definition of success as in the SDK
                     if ((status >= 200 && status < 300) || status == 304) {
-                        result.complete(response);
+                        complete(result, response);
                     } else {
                         // Load the body first, so that the SDK can handle the error in a single executor task. It does
                         // not have to wait for the body on the event loop.
@@ -223,7 +223,7 @@ final class NettyHttpClient implements HttpClient {
      */
     private void completeOnExecutor(CompletableFuture<HttpResponse> result, HttpResponse response) {
         // Complete the future in the task, so that the callbacks cannot run on the current thread.
-        Runnable task = () -> result.complete(response);
+        Runnable task = () -> complete(result, response);
         try {
             try {
                 blockingIoExecutor.execute(task);
@@ -234,6 +234,13 @@ final class NettyHttpClient implements HttpClient {
         } catch (Throwable t) {
             // Overloaded. This is not a 401 for the SDK, so it does not refresh the token.
             fail(result, response, t);
+        }
+    }
+
+    private static void complete(CompletableFuture<HttpResponse> result, HttpResponse response) {
+        if (!result.complete(response)) {
+            // the call was cancelled, nobody else closes the response
+            response.close();
         }
     }
 

@@ -295,7 +295,7 @@ class AsyncTokenRefreshEventLoopTest {
      */
     private void checkOverflow(String path, boolean legacy) throws Exception {
         holdUnauthorized = new CountDownLatch(1);
-        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        AutoCloseable fallback = () -> { };
         CountDownLatch headersReceived = new CountDownLatch(1);
         ExecutorService executor = Executors.newCachedThreadPool();
         executor.shutdown();
@@ -308,7 +308,7 @@ class AsyncTokenRefreshEventLoopTest {
                 // wait until the event loop is done with the headers
                 context.getBean(EventLoopGroup.class).next().submit(() -> { }).get(10, TimeUnit.SECONDS);
             }
-            fillFallbackExecutor(releaseWorkers);
+            fallback = fillFallback();
             holdUnauthorized.countDown();
             ExecutionException e = assertThrows(ExecutionException.class, () -> call.get(10, TimeUnit.SECONDS));
             assertEquals(List.of(), provider.threads);
@@ -319,22 +319,18 @@ class AsyncTokenRefreshEventLoopTest {
             assertInstanceOf(RejectedExecutionException.class, cause);
         } finally {
             holdUnauthorized.countDown();
-            releaseWorkers.countDown();
-            // the executor is shared with the other tests
-            CountDownLatch drained = new CountDownLatch(1);
-            while (drained.getCount() > 0) {
-                try {
-                    NettyHttpClient.FALLBACK_EXECUTOR.execute(drained::countDown);
-                    assertTrue(drained.await(10, TimeUnit.SECONDS));
-                } catch (RejectedExecutionException e) {
-                    Thread.onSpinWait();
-                }
-            }
+            fallback.close();
         }
     }
 
-    private static void fillFallbackExecutor(CountDownLatch releaseWorkers) {
+    /**
+     * Occupy the workers and the queue of the fallback executor.
+     *
+     * @return Frees the executor again, because it is shared with the other tests
+     */
+    static AutoCloseable fillFallback() {
         ThreadPoolExecutor executor = NettyHttpClient.FALLBACK_EXECUTOR;
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
         AtomicInteger busyWorkers = new AtomicInteger();
         int accepted = 0;
         while (accepted < 10_000) {
@@ -348,12 +344,28 @@ class AsyncTokenRefreshEventLoopTest {
                 accepted++;
             } catch (RejectedExecutionException e) {
                 if (allBusy) {
-                    return;
+                    return () -> {
+                        releaseWorkers.countDown();
+                        drainFallback();
+                    };
                 }
                 Thread.onSpinWait();
             }
         }
-        fail("The fallback executor is not bounded");
+        releaseWorkers.countDown();
+        return fail("The fallback executor is not bounded");
+    }
+
+    private static void drainFallback() throws InterruptedException {
+        CountDownLatch drained = new CountDownLatch(1);
+        while (drained.getCount() > 0) {
+            try {
+                NettyHttpClient.FALLBACK_EXECUTOR.execute(drained::countDown);
+                assertTrue(drained.await(10, TimeUnit.SECONDS));
+            } catch (RejectedExecutionException e) {
+                Thread.onSpinWait();
+            }
+        }
     }
 
     private HttpClient client(ApplicationContext context, ExecutorService executor, boolean legacy, List<OciNettyClientFilter<?>> filters) {
