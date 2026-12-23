@@ -56,7 +56,6 @@ class TlsHandshakeRetryTest {
 
             OciCircuitBreaker circuitBreaker = CircuitBreakerHelper.makeCircuitBreaker(client, CircuitBreakerConfiguration.builder()
                 .minimumNumberOfCalls(2)
-                .slidingWindowSize(2)
                 .build());
             AtomicInteger retries = new AtomicInteger();
             BmcException e = Assertions.assertThrows(BmcException.class, () -> call(client, circuitBreaker, retries));
