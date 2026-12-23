@@ -23,6 +23,7 @@ import com.oracle.bmc.http.client.HttpRequest;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.client.RequestInterceptor;
 import com.oracle.bmc.http.client.StandardClientProperties;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
@@ -245,6 +246,7 @@ final class NettyHttpClient implements HttpClient {
      * - io.micronaut.oci.proxy.password
      * - io.micronaut.oci.proxy.type (http|socks|socks5)
      * - io.micronaut.oci.proxy.nonProxyHosts (comma-separated, supports * wildcard)
+     * TLS connections to the proxy are not supported, so https is refused.
      */
     @SuppressWarnings("java:S3776")
     static void applyProxyFromSystemProperties(DefaultHttpClientConfiguration cfg, Logger log) {
@@ -257,6 +259,7 @@ final class NettyHttpClient implements HttpClient {
             final String typeProp = System.getProperty("io.micronaut.oci.proxy.type");
             final String nonProxyProp = System.getProperty("io.micronaut.oci.proxy.nonProxyHosts");
 
+            String scheme = typeProp;
             Proxy.Type proxyType = Proxy.Type.HTTP;
             if (typeProp != null) {
                 if ("socks".equalsIgnoreCase(typeProp) || "socks5".equalsIgnoreCase(typeProp)) {
@@ -274,6 +277,7 @@ final class NettyHttpClient implements HttpClient {
             if (proxyProp != null && !proxyProp.isBlank()) {
                 URI pUri = URI.create(proxyProp.trim());
                 if (pUri.getScheme() != null) {
+                    scheme = pUri.getScheme();
                     if (pUri.getScheme().toLowerCase(Locale.ROOT).startsWith("socks")) {
                         proxyType = Proxy.Type.SOCKS;
                     } else {
@@ -312,6 +316,10 @@ final class NettyHttpClient implements HttpClient {
             }
 
             if (host != null && !host.isBlank()) {
+                if (scheme != null && "https".equalsIgnoreCase(scheme.trim())) {
+                    // The connection to the proxy would be plaintext and expose the proxy credentials. Don't include the URI, it can contain them.
+                    throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the io.micronaut.oci.proxy system properties.");
+                }
                 InetSocketAddress address = new InetSocketAddress(host, port);
                 cfg.setProxyType(proxyType);
                 cfg.setProxyAddress(address);
@@ -350,6 +358,8 @@ final class NettyHttpClient implements HttpClient {
                     });
                 }
             }
+        } catch (ConfigurationException e) {
+            throw e;
         } catch (RuntimeException e) {
             if (log.isDebugEnabled()) {
                 log.debug("Ignoring OCI proxy system properties due to error: {}", e.getMessage(), e);
