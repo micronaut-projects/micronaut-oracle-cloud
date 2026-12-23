@@ -279,7 +279,7 @@ final class NettyHttpRequest implements HttpRequest {
         }
 
         CompletableFuture<HttpResponse> result = new CompletableFuture<>();
-        ExecutionFlow<ConnectionManager.PoolHandle> connect;
+        ExecutionFlow<ConnectionManager.PoolHandle> connect = null;
         try {
             for (RequestInterceptor interceptor : client.requestInterceptors) {
                 interceptor.intercept(this);
@@ -293,10 +293,11 @@ final class NettyHttpRequest implements HttpRequest {
 
             DefaultHttpClient.RequestKey rk = new DefaultHttpClient.RequestKey((DefaultHttpClient) client.upstreamHttpClient, baseUri);
             connect = client.connectionManager.connect(rk, blockHint);
-        } catch (Throwable t) {
-            // the OCI SDK does not discard a request whose execute() throws, so release the body here
-            discard();
-            throw t;
+        } finally {
+            if (connect == null) {
+                // the OCI SDK does not discard a request whose execute() throws, so release the body here
+                discard();
+            }
         }
 
         connect.onComplete((ph, t) -> {
@@ -325,6 +326,7 @@ final class NettyHttpRequest implements HttpRequest {
                 client.alloc().buffer() :
                 client.alloc().buffer(Math.toIntExact(blockingContentLength)));
         immediateBody = buf;
+        boolean complete = false;
         try {
             byte[] arr = new byte[4096];
             while (true) {
@@ -334,12 +336,13 @@ final class NettyHttpRequest implements HttpRequest {
                 }
                 buf.writeBytes(arr, 0, n);
             }
+            complete = true;
         } catch (IOException e) {
-            discard();
             throw new UncheckedIOException(e);
-        } catch (Throwable t) {
-            discard();
-            throw t;
+        } finally {
+            if (!complete) {
+                discard();
+            }
         }
         blockingBody = null;
     }

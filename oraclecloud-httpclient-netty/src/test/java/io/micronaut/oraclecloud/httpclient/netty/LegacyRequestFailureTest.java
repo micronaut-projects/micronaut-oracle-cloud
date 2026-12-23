@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -145,6 +146,68 @@ class LegacyRequestFailureTest {
 
             HttpRequest copy = request.copy();
             assertThrows(NoHostException.class, copy::execute);
+            assertEquals(1, body.refCnt());
+
+            request.discard();
+            assertEquals(0, body.refCnt());
+        }
+    }
+
+    @Test
+    void invalidUriReleasesBody() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             ApplicationContext ctx = ApplicationContext.run(Map.of("oci.netty.legacy-netty-client", true));
+             HttpClient client = ctx.getBean(HttpProvider.class).newBuilder()
+                 .baseUri(URI.create("http://127.0.0.1:" + server.getLocalPort()))
+                 .build()) {
+            HttpRequest request = client.createRequest(Method.POST)
+                .appendPathPart("/not a valid path")
+                .body("abcdef");
+            ByteBuf body = immediateBody(request);
+
+            // the URI is only parsed once the connection is established
+            ExecutionException e = assertThrows(ExecutionException.class, () -> request.copy().execute().toCompletableFuture().get());
+            assertInstanceOf(IllegalArgumentException.class, e.getCause());
+            assertEquals(1, body.refCnt());
+
+            request.discard();
+            assertEquals(0, body.refCnt());
+        }
+    }
+
+    @Test
+    void continueSendsAndReleasesBody() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             ApplicationContext ctx = ApplicationContext.run(Map.of("oci.netty.legacy-netty-client", true));
+             HttpClient client = ctx.getBean(HttpProvider.class).newBuilder()
+                 .baseUri(URI.create("http://127.0.0.1:" + server.getLocalPort()))
+                 .build()) {
+            server.setSoTimeout(10_000);
+            HttpRequest request = client.createRequest(Method.POST)
+                .header("Expect", "100-continue")
+                .body("abcdef");
+            ByteBuf body = immediateBody(request);
+
+            CompletableFuture<HttpResponse> future = request.copy().execute().toCompletableFuture();
+            try (Socket socket = server.accept()) {
+                socket.setSoTimeout(10_000);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                while (!reader.readLine().isEmpty()) {
+                    // skip the request head
+                }
+                socket.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                char[] received = new char[6];
+                for (int n = 0; n < received.length;) {
+                    int read = reader.read(received, n, received.length - n);
+                    assertNotEquals(-1, read);
+                    n += read;
+                }
+                assertEquals("abcdef", new String(received));
+                socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                try (HttpResponse response = future.get()) {
+                    assertEquals(200, response.status());
+                }
+            }
             assertEquals(1, body.refCnt());
 
             request.discard();
