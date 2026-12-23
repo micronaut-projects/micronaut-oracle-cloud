@@ -96,6 +96,9 @@ You can find a client’s service ID by checking the factory class that creates 
 The TLS handshake timeout defaults to 10 seconds. To change it, set `oci.client.ssl.handshake-timeout`.
 A TLS handshake timeout is subject to the retry policy of the OCI SDK, like connection failures and read timeouts, so a call can wait for multiple attempts and the delays between them before it fails.
 
+The Netty client does not follow redirects by default. OCI requests are signed for a specific host and path, so a redirected request is not validly signed. A redirect response fails the call with a `BmcException` instead.
+To follow redirects with a managed client, set `follow-redirects` to `true` under `oci.client`, `oci.clients.<service>` or `micronaut.http.services.oci`. The global `micronaut.http.client.follow-redirects` setting does not apply to OCI clients. Clients that are not managed never follow redirects.
+
 NOTE: Choose either `micronaut.http.services.oci` or `oci.client` to configure your OCI client; supplying both will cause a `NonUniqueBeanException`.
 
 #### Logging

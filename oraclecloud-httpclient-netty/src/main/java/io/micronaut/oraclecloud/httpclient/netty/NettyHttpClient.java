@@ -112,6 +112,8 @@ final class NettyHttpClient implements HttpClient {
             hasContext = false;
             ownsThreadPool = true;
             DefaultHttpClientConfiguration cfg = new DefaultHttpClientConfiguration();
+            // SDK requests are signed for one host and path, so a redirected request has no valid signature
+            cfg.setFollowRedirects(false);
             // Configure proxy via system properties for OCI use-cases
             applyProxyFromSystemProperties(cfg, LOG);
 
