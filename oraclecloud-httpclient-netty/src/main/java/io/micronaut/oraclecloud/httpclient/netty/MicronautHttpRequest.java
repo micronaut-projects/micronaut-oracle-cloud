@@ -320,7 +320,7 @@ final class MicronautHttpRequest implements HttpRequest {
             }
             throw t;
         }
-        return NettyHttpClient.offloadFailure(execute0(), offloadExecutor);
+        return client.offload(execute0(), offloadExecutor);
     }
 
     private CompletionStage<HttpResponse> execute0() {
@@ -355,7 +355,7 @@ final class MicronautHttpRequest implements HttpRequest {
 
         return Mono.from(client.upstreamHttpClient.exchange(mnRequest, toSend, blockHint))
             .toFuture()
-            .thenApply(r -> (HttpResponse) new MicronautHttpResponse(client.jsonMapper, r, offloadExecutor))
+            .thenApply(r -> (HttpResponse) new MicronautHttpResponse(client.jsonMapper, r, client.responseExecutor(r.code(), offloadExecutor)))
             .exceptionallyCompose(e -> runResponseFilters(filterState, null, e))
             .thenCompose(r -> runResponseFilters(filterState, r, null));
     }

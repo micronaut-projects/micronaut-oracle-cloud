@@ -20,6 +20,7 @@ import com.oracle.bmc.ClientConfiguration;
 import com.oracle.bmc.http.client.ClientProperty;
 import com.oracle.bmc.http.client.HttpClient;
 import com.oracle.bmc.http.client.HttpRequest;
+import com.oracle.bmc.http.client.HttpResponse;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.client.RequestInterceptor;
 import com.oracle.bmc.http.client.StandardClientProperties;
@@ -63,6 +64,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -167,12 +169,48 @@ final class NettyHttpClient implements HttpClient {
         return connectionManager == null ? ByteBufAllocator.DEFAULT : connectionManager.alloc();
     }
 
-    static <T> CompletionStage<T> offloadFailure(CompletionStage<T> stage, @Nullable Executor executor) {
-        if (executor == null) {
-            return stage;
+    /**
+     * Move the completion of a request off the event loop where the OCI SDK can block in its callbacks.
+     *
+     * @param stage        The response stage
+     * @param syncExecutor The executor of the sync caller, or {@code null} for an async request
+     * @return The stage to return to the SDK
+     */
+    CompletionStage<HttpResponse> offload(CompletionStage<HttpResponse> stage, @Nullable Executor syncExecutor) {
+        if (syncExecutor == null) {
+            return stage.thenCompose(response -> {
+                Executor executor = responseExecutor(response.status(), null);
+                return executor == null ? CompletableFuture.completedFuture(response) : CompletableFuture.supplyAsync(() -> response, executor);
+            });
         }
         // Failed stages must also use the sync caller: OCI retry callbacks can sleep.
-        return stage.exceptionallyComposeAsync(CompletableFuture::failedFuture, executor);
+        return stage.exceptionallyComposeAsync(CompletableFuture::failedFuture, syncExecutor);
+    }
+
+    /**
+     * Get the executor for the callbacks of a response. For an async request, the SDK handles an error response in
+     * these callbacks, and refreshes the auth token with a blocking call after a 401.
+     *
+     * @param status       The response status
+     * @param syncExecutor The executor of the sync caller, or {@code null} for an async request
+     * @return The executor, or {@code null} to stay on the event loop
+     */
+    @Nullable
+    Executor responseExecutor(int status, @Nullable Executor syncExecutor) {
+        // same definition of success as in the SDK
+        if (syncExecutor != null || (status >= 200 && status < 300) || status == 304) {
+            return syncExecutor;
+        }
+        return this::executeBlocking;
+    }
+
+    private void executeBlocking(Runnable task) {
+        try {
+            blockingIoExecutor.execute(task);
+        } catch (RejectedExecutionException e) {
+            // the client was closed, but the call still has to complete
+            task.run();
+        }
     }
 
     String baseUri() {

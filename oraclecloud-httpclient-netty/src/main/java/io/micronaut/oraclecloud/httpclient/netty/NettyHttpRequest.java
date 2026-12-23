@@ -304,7 +304,7 @@ final class NettyHttpRequest implements HttpRequest {
             }
         });
 
-        return NettyHttpClient.offloadFailure(result, offloadExecutor);
+        return client.offload(result, offloadExecutor);
     }
 
     private void bufferBody() {
@@ -418,7 +418,7 @@ final class NettyHttpRequest implements HttpRequest {
                                     skipLast = true;
                                 }
                             } else {
-                                future.complete(new NettyHttpResponse(client.jsonMapper, response, limitedBufferingBodyHandler, undecidedBodyHandler, offloadExecutor));
+                                future.complete(new NettyHttpResponse(client.jsonMapper, response, limitedBufferingBodyHandler, undecidedBodyHandler, client.responseExecutor(response.status().code(), offloadExecutor)));
                                 ctx.pipeline().remove(this);
                             }
 
