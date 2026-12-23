@@ -36,6 +36,7 @@ import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.ChannelException;
 import io.netty.handler.codec.PrematureChannelClosureException;
+import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -198,6 +199,8 @@ final class NettyHttpClient implements HttpClient {
         return e instanceof JacksonException ||
             e instanceof PrematureChannelClosureException ||
             e instanceof ChannelException ||
+            // other SSL exceptions, e.g. an untrusted certificate, are not transient
+            e instanceof SslHandshakeTimeoutException ||
             e instanceof io.micronaut.http.client.exceptions.ReadTimeoutException ||
             e instanceof ResponseClosedException ||
             e instanceof SocketException;
