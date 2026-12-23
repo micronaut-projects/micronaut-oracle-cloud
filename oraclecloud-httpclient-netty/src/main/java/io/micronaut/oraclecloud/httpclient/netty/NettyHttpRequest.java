@@ -279,6 +279,7 @@ final class NettyHttpRequest implements HttpRequest {
         }
 
         CompletableFuture<HttpResponse> result = new CompletableFuture<>();
+        ExecutionFlow<ConnectionManager.PoolHandle> connect;
         try {
             for (RequestInterceptor interceptor : client.requestInterceptors) {
                 interceptor.intercept(this);
@@ -289,14 +290,15 @@ final class NettyHttpRequest implements HttpRequest {
             for (OciNettyClientFilter<?> filter: client.nettyClientFilter) {
                 last = runFilter(filter, last);
             }
+
+            DefaultHttpClient.RequestKey rk = new DefaultHttpClient.RequestKey((DefaultHttpClient) client.upstreamHttpClient, baseUri);
+            connect = client.connectionManager.connect(rk, blockHint);
         } catch (Throwable t) {
             // the OCI SDK does not discard a request whose execute() throws, so release the body here
             discard();
             throw t;
         }
 
-        DefaultHttpClient.RequestKey rk = new DefaultHttpClient.RequestKey((DefaultHttpClient) client.upstreamHttpClient, baseUri);
-        ExecutionFlow<ConnectionManager.PoolHandle> connect = client.connectionManager.connect(rk, blockHint);
         connect.onComplete((ph, t) -> {
             if (t == null) {
                 try {
@@ -322,6 +324,7 @@ final class NettyHttpRequest implements HttpRequest {
         ByteBuf buf = (blockingContentLength == UNKNOWN_CONTENT_LENGTH ?
                 client.alloc().buffer() :
                 client.alloc().buffer(Math.toIntExact(blockingContentLength)));
+        immediateBody = buf;
         try {
             byte[] arr = new byte[4096];
             while (true) {
@@ -332,10 +335,13 @@ final class NettyHttpRequest implements HttpRequest {
                 buf.writeBytes(arr, 0, n);
             }
         } catch (IOException e) {
+            discard();
             throw new UncheckedIOException(e);
+        } catch (Throwable t) {
+            discard();
+            throw t;
         }
         blockingBody = null;
-        immediateBody = buf;
     }
 
     private boolean delayImmediateBody() {
@@ -452,6 +458,10 @@ final class NettyHttpRequest implements HttpRequest {
 
                     @Override
                     public void handlerRemoved(ChannelHandlerContext ctx) {
+                        if (delayImmediateBody()) {
+                            // the server never sent 100 Continue, so the body was not written
+                            discard();
+                        }
                         if (!future.isDone()) {
                             ph.taint();
                             future.completeExceptionally(new PrematureChannelClosureException());
