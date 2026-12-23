@@ -80,6 +80,8 @@ Similarly, you can configure other Micronaut-provided clients by specifying the 
 
 - `oci.clients.identity.read-timeout` for the Identity client
 
+TLS stays enabled when you set a TLS option for a single service, such as `oci.clients.objectstorage.ssl.handshake-timeout`. To disable TLS for a service, set `oci.clients.objectstorage.ssl.enabled` to `false`.
+
 You can find a client’s service ID by checking the factory class that creates it or directly by client name. For example:
 
 - IdentityClientFactory produces IdentityClient → identity.
