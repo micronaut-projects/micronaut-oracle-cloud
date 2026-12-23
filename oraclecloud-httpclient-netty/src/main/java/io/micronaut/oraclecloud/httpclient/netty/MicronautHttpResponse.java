@@ -16,14 +16,16 @@
 package io.micronaut.oraclecloud.httpclient.netty;
 
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.io.buffer.ReadBufferFactory;
 import io.micronaut.core.type.Argument;
 import io.micronaut.http.ByteBodyHttpResponse;
 import io.micronaut.http.body.AvailableByteBody;
 import io.micronaut.http.body.ByteBody;
+import io.micronaut.http.body.CloseableAvailableByteBody;
+import io.micronaut.http.body.stream.AvailableByteArrayBody;
 import io.micronaut.json.JsonMapper;
 import org.jspecify.annotations.Nullable;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -43,10 +45,16 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     private LimitedBufferingSubscriber limitedBufferingSubscriber;
     private CompletionStage<String> textBody;
     /**
-     * Set by {@link #bufferBody()}.
+     * Set by {@link #bufferBody()}, released by {@link #close()}.
      */
     @Nullable
-    private CompletableFuture<byte[]> bufferedBody;
+    private CompletableFuture<? extends CloseableAvailableByteBody> bufferedBody;
+    /**
+     * Copy of the body if it was requested without {@link #bufferBody()}. The SDK does not close a successful response
+     * after it has read the body, so this must not be a buffer that has to be released.
+     */
+    @Nullable
+    private CompletableFuture<byte[]> bodyBytes;
 
     MicronautHttpResponse(JsonMapper jsonMapper, io.micronaut.http.HttpResponse<?> mnResponse, Executor offloadExecutor) {
         this.jsonMapper = jsonMapper;
@@ -72,44 +80,49 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     }
 
     @Override
-    public CompletableFuture<?> bufferBody() {
-        bufferedBody = bodyAsBuffer();
-        return bufferedBody;
+    public CompletableFuture<Void> bufferBody() {
+        if (bodyBytes != null) {
+            // a filter has already read the body
+            return bodyBytes.thenAccept(bytes -> { });
+        }
+        bufferedBody = byteBody().buffer();
+        return bufferedBody.thenAccept(body -> { });
     }
 
     @Override
     public CompletionStage<InputStream> streamBody() {
-        if (bufferedBody != null) {
-            return bufferedBody.thenApply(ByteArrayInputStream::new);
+        if (bufferedBody != null || bodyBytes != null) {
+            return readBody(AvailableByteBody::toInputStream);
         }
         ByteBody byteBody = byteBody();
+        // keep the start of the body, in case it is requested again as another type
         limitedBufferingSubscriber = new LimitedBufferingSubscriber(4096);
         byteBody.split(ByteBody.SplitBackpressureMode.SLOWEST).toByteBufferPublisher().subscribe(limitedBufferingSubscriber);
+        bodyBytes = limitedBufferingSubscriber.future;
         return CompletableFuture.completedFuture(byteBody.toInputStream());
     }
 
     /**
-     * Get the body as a buffer, falling back to {@link LimitedBufferingBodyHandler} if the body has already been
-     * requested previously as another type.
+     * Read the whole body. Can be called repeatedly.
+     *
+     * @param reader Function that consumes the body it gets
      */
-    private CompletableFuture<byte[]> bodyAsBuffer() {
+    private <T> CompletionStage<T> readBody(Function<AvailableByteBody, T> reader) {
         if (bufferedBody != null) {
-            return bufferedBody;
-        } else if (limitedBufferingSubscriber != null) {
-            return limitedBufferingSubscriber.future;
-        } else {
-            ByteBody byteBody = byteBody();
-            limitedBufferingSubscriber = new LimitedBufferingSubscriber(4096);
-            byteBody.split(ByteBody.SplitBackpressureMode.SLOWEST).toByteBufferPublisher().subscribe(limitedBufferingSubscriber);
-            return byteBody.buffer().thenApply(AvailableByteBody::toByteArray);
+            return thenApply(bufferedBody, body -> reader.apply(body.split()));
         }
+        if (bodyBytes == null) {
+            bodyBytes = byteBody().buffer().thenApply(AvailableByteBody::toByteArray);
+        }
+        return thenApply(bodyBytes, bytes -> reader.apply(AvailableByteArrayBody.create(ReadBufferFactory.getJdkFactory().adapt(bytes))));
     }
 
     @Override
     public <T> CompletionStage<T> body(Class<T> type) {
-        return thenApply(bodyAsBuffer(), buf -> {
-            try {
-                if (buf.length == 0) {
+        return readBody(body -> {
+            boolean empty = body.length() == 0;
+            try (InputStream stream = body.toInputStream()) {
+                if (empty) {
                     /* This is a bit weird. jax-rs Response.readEntity says:
                      * "for a zero-length response entities returns a corresponding Java object
                      * that represents zero-length data."
@@ -129,7 +142,7 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
                     return null;
                 }
 
-                return jsonMapper.readValue(buf, type);
+                return jsonMapper.readValue(stream, type);
             } catch (IOException e) {
                 throw new CompletionException(e);
             }
@@ -139,9 +152,9 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     @Override
     public <T> CompletionStage<List<T>> listBody(Class<T> type) {
         Argument<List<T>> listArgument = Argument.listOf(type);
-        return thenApply(bodyAsBuffer(), buf -> {
-            try {
-                return jsonMapper.readValue(buf, listArgument);
+        return readBody(body -> {
+            try (InputStream stream = body.toInputStream()) {
+                return jsonMapper.readValue(stream, listArgument);
             } catch (IOException e) {
                 throw new CompletionException(e);
             }
@@ -151,7 +164,7 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     @Override
     public CompletionStage<String> textBody() {
         if (textBody == null) {
-            textBody = thenApply(bodyAsBuffer(), buf -> new String(buf, StandardCharsets.UTF_8));
+            textBody = readBody(body -> body.toString(StandardCharsets.UTF_8));
         }
         return textBody;
     }
@@ -168,6 +181,10 @@ final class MicronautHttpResponse implements BufferableHttpResponse {
     public void close() {
         if (limitedBufferingSubscriber != null) {
             limitedBufferingSubscriber.close();
+        }
+        if (bufferedBody != null) {
+            // also releases a body that arrives later
+            bufferedBody.thenAccept(CloseableAvailableByteBody::close);
         }
         if (mnResponse instanceof ByteBodyHttpResponse<?> c) {
             c.close();

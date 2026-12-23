@@ -50,7 +50,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,7 +57,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The OCI SDK refreshes the auth token with a blocking call from the callback of a failed async request.
@@ -66,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 @Timeout(60)
 class AsyncTokenRefreshEventLoopTest {
     private static final Logger LOG = LoggerFactory.getLogger(AsyncTokenRefreshEventLoopTest.class);
+    private static final int FALLBACK_LIMIT = 256;
     private static final String UNAUTHORIZED_BODY = "{\"code\":\"NotAuthenticated\",\"message\":\"expired\"}";
 
     private volatile boolean refreshed;
@@ -295,7 +294,7 @@ class AsyncTokenRefreshEventLoopTest {
      */
     private void checkOverflow(String path, boolean legacy) throws Exception {
         holdUnauthorized = new CountDownLatch(1);
-        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        AutoCloseable fallback = () -> { };
         CountDownLatch headersReceived = new CountDownLatch(1);
         ExecutorService executor = Executors.newCachedThreadPool();
         executor.shutdown();
@@ -308,7 +307,7 @@ class AsyncTokenRefreshEventLoopTest {
                 // wait until the event loop is done with the headers
                 context.getBean(EventLoopGroup.class).next().submit(() -> { }).get(10, TimeUnit.SECONDS);
             }
-            fillFallbackExecutor(releaseWorkers);
+            fallback = fillFallback();
             holdUnauthorized.countDown();
             ExecutionException e = assertThrows(ExecutionException.class, () -> call.get(10, TimeUnit.SECONDS));
             assertEquals(List.of(), provider.threads);
@@ -319,41 +318,50 @@ class AsyncTokenRefreshEventLoopTest {
             assertInstanceOf(RejectedExecutionException.class, cause);
         } finally {
             holdUnauthorized.countDown();
-            releaseWorkers.countDown();
-            // the executor is shared with the other tests
-            CountDownLatch drained = new CountDownLatch(1);
-            while (drained.getCount() > 0) {
-                try {
-                    NettyHttpClient.FALLBACK_EXECUTOR.execute(drained::countDown);
-                    assertTrue(drained.await(10, TimeUnit.SECONDS));
-                } catch (RejectedExecutionException e) {
-                    Thread.onSpinWait();
-                }
-            }
+            fallback.close();
         }
     }
 
-    private static void fillFallbackExecutor(CountDownLatch releaseWorkers) {
-        ThreadPoolExecutor executor = NettyHttpClient.FALLBACK_EXECUTOR;
-        AtomicInteger busyWorkers = new AtomicInteger();
-        int accepted = 0;
-        while (accepted < 10_000) {
-            // check before execute: a worker that starts later takes a task from the queue and makes room
-            boolean allBusy = busyWorkers.get() == executor.getMaximumPoolSize();
-            try {
-                executor.execute(() -> {
-                    busyWorkers.incrementAndGet();
-                    await(releaseWorkers);
+    /**
+     * Start as many blocked fallback threads as allowed.
+     *
+     * @return Frees the threads again, because the limit is shared with the other tests
+     */
+    static AutoCloseable fillFallback() throws Exception {
+        // wait for the threads of earlier tests
+        assertTrue(NettyHttpClient.FALLBACK_PERMITS.tryAcquire(FALLBACK_LIMIT, 10, TimeUnit.SECONDS));
+        NettyHttpClient.FALLBACK_PERMITS.release(FALLBACK_LIMIT);
+
+        CountDownLatch releaseThreads = new CountDownLatch(1);
+        AutoCloseable free = () -> {
+            releaseThreads.countDown();
+            // every thread returns its permit
+            assertTrue(NettyHttpClient.FALLBACK_PERMITS.tryAcquire(FALLBACK_LIMIT, 10, TimeUnit.SECONDS));
+            NettyHttpClient.FALLBACK_PERMITS.release(FALLBACK_LIMIT);
+            assertEquals(FALLBACK_LIMIT, NettyHttpClient.FALLBACK_PERMITS.availablePermits());
+        };
+        List<Thread> threads = new CopyOnWriteArrayList<>();
+        CountDownLatch running = new CountDownLatch(FALLBACK_LIMIT);
+        try {
+            for (int i = 0; i < FALLBACK_LIMIT; i++) {
+                boolean fail = i == 0;
+                NettyHttpClient.executeFallback(() -> {
+                    threads.add(Thread.currentThread());
+                    running.countDown();
+                    await(releaseThreads);
+                    if (fail) {
+                        throw new IllegalStateException("Expected. The permit is also returned after a failure");
+                    }
                 });
-                accepted++;
-            } catch (RejectedExecutionException e) {
-                if (allBusy) {
-                    return;
-                }
-                Thread.onSpinWait();
             }
+            assertTrue(running.await(10, TimeUnit.SECONDS));
+            assertTrue(threads.stream().allMatch(Thread::isVirtual));
+            assertThrows(RejectedExecutionException.class, () -> NettyHttpClient.executeFallback(() -> { }));
+        } catch (Throwable t) {
+            free.close();
+            throw t;
         }
-        fail("The fallback executor is not bounded");
+        return free;
     }
 
     private HttpClient client(ApplicationContext context, ExecutorService executor, boolean legacy, List<OciNettyClientFilter<?>> filters) {

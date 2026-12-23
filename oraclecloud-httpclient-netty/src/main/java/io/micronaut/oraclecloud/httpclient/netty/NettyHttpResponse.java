@@ -73,7 +73,7 @@ final class NettyHttpResponse implements BufferableHttpResponse {
     }
 
     @Override
-    public CompletableFuture<?> bufferBody() {
+    public CompletableFuture<Void> bufferBody() {
         bufferedBody = bodyAsBuffer(MAX_ERROR_BODY_SIZE).thenApply(buf -> {
             try {
                 return ByteBufUtil.getBytes(buf);
@@ -81,7 +81,7 @@ final class NettyHttpResponse implements BufferableHttpResponse {
                 buf.release();
             }
         });
-        return bufferedBody;
+        return bufferedBody.thenAccept(body -> { });
     }
 
     @Override

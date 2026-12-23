@@ -64,10 +64,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -77,10 +75,10 @@ import static io.micronaut.oraclecloud.httpclient.netty.NettyClientProperties.OC
 @Internal
 final class NettyHttpClient implements HttpClient {
     /**
-     * Handles error responses that {@link #blockingIoExecutor} rejects. Never shut down. The queue is bounded because
-     * each task holds a response. The threads are daemons and stop when idle.
+     * Limits the virtual threads for error responses that {@link #blockingIoExecutor} rejects, because each of them
+     * holds a response.
      */
-    static final ThreadPoolExecutor FALLBACK_EXECUTOR = createFallbackExecutor();
+    static final Semaphore FALLBACK_PERMITS = new Semaphore(256);
 
     /**
      * Default settings of {@link ClientConfiguration}. They are set by BaseClient,
@@ -199,7 +197,7 @@ final class NettyHttpClient implements HttpClient {
                     int status = response.status();
                     // same definition of success as in the SDK
                     if ((status >= 200 && status < 300) || status == 304) {
-                        result.complete(response);
+                        complete(result, response);
                     } else {
                         // Load the body first, so that the SDK can handle the error in a single executor task. It does
                         // not have to wait for the body on the event loop.
@@ -225,17 +223,24 @@ final class NettyHttpClient implements HttpClient {
      */
     private void completeOnExecutor(CompletableFuture<HttpResponse> result, HttpResponse response) {
         // Complete the future in the task, so that the callbacks cannot run on the current thread.
-        Runnable task = () -> result.complete(response);
+        Runnable task = () -> complete(result, response);
         try {
             try {
                 blockingIoExecutor.execute(task);
             } catch (RejectedExecutionException e) {
                 // the client was closed, or the executor is bounded and busy
-                FALLBACK_EXECUTOR.execute(task);
+                executeFallback(task);
             }
         } catch (Throwable t) {
             // Overloaded. This is not a 401 for the SDK, so it does not refresh the token.
             fail(result, response, t);
+        }
+    }
+
+    private static void complete(CompletableFuture<HttpResponse> result, HttpResponse response) {
+        if (!result.complete(response)) {
+            // the call was cancelled, nobody else closes the response
+            response.close();
         }
     }
 
@@ -244,14 +249,25 @@ final class NettyHttpClient implements HttpClient {
         response.close();
     }
 
-    private static ThreadPoolExecutor createFallbackExecutor() {
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(8, 8, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(256), task -> {
-            Thread thread = new Thread(task, "oci-client-callback");
-            thread.setDaemon(true);
-            return thread;
-        });
-        executor.allowCoreThreadTimeOut(true);
-        return executor;
+    static void executeFallback(Runnable task) {
+        if (!FALLBACK_PERMITS.tryAcquire()) {
+            throw new RejectedExecutionException("Too many error responses are being handled");
+        }
+        boolean started = false;
+        try {
+            Thread.ofVirtual().name("oci-client-callback").start(() -> {
+                try {
+                    task.run();
+                } finally {
+                    FALLBACK_PERMITS.release();
+                }
+            });
+            started = true;
+        } finally {
+            if (!started) {
+                FALLBACK_PERMITS.release();
+            }
+        }
     }
 
     String baseUri() {
