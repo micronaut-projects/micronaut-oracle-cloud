@@ -365,12 +365,9 @@ final class NettyHttpClient implements HttpClient {
      * at the raw property, because invalid URIs are otherwise ignored.
      */
     private static void refuseHttpsProxy() {
-        String uri = System.getProperty("io.micronaut.oci.proxy", "").trim().toLowerCase(Locale.ROOT);
-        String host = System.getProperty("io.micronaut.oci.proxy.host", "");
-        boolean httpsType = "https".equalsIgnoreCase(System.getProperty("io.micronaut.oci.proxy.type", "").trim());
-        // the type only applies if there is no URI, or if the URI has no scheme
-        boolean typeApplies = uri.isEmpty() ? !host.isBlank() : uri.startsWith("//");
-        if (uri.startsWith("https:") || (httpsType && typeApplies)) {
+        String uri = System.getProperty("io.micronaut.oci.proxy", "").strip().toLowerCase(Locale.ROOT);
+        String type = System.getProperty("io.micronaut.oci.proxy.type", "").strip();
+        if (uri.startsWith("https:") || "https".equalsIgnoreCase(type)) {
             // Don't include the URI, it can contain credentials
             throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the io.micronaut.oci.proxy system properties.");
         }

@@ -158,13 +158,21 @@ class ProxySystemPropertiesTest {
     }
 
     @Test
-    void httpsProxyTypeIsRefusedForUriWithoutScheme() {
-        SystemProperty systemPropertyUri = new SystemProperty(P_PROXY, "//user:pass@proxy.example:443");
+    void httpsProxyTypeIsRefusedWithAnyUri() {
+        SystemProperty systemPropertyHost = new SystemProperty(P_HOST, "proxy.example");
         SystemProperty systemPropertyType = new SystemProperty(P_TYPE, "https");
         try {
-            assertHttpsProxyIsRefused();
+            // a blank URI is ignored in favor of the host property
+            for (String uri : List.of("//user:pass@proxy.example:443", "http://user:pass@proxy.example:443", "\u2003")) {
+                SystemProperty systemPropertyUri = new SystemProperty(P_PROXY, uri);
+                try {
+                    assertHttpsProxyIsRefused();
+                } finally {
+                    systemPropertyUri.restore();
+                }
+            }
         } finally {
-            systemPropertyUri.restore();
+            systemPropertyHost.restore();
             systemPropertyType.restore();
         }
     }
