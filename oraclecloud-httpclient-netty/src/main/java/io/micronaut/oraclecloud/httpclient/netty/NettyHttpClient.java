@@ -357,11 +357,11 @@ final class NettyHttpClient implements HttpClient {
 
     /**
      * The connection to an https proxy would be plaintext and expose the proxy credentials, so fail instead. This looks
-     * at the raw property, because invalid URIs are otherwise ignored.
+     * at the raw property, because invalid URIs are otherwise ignored. It has to be trimmed like it is for parsing.
      */
     private static void refuseHttpsProxy() {
-        String uri = System.getProperty("io.micronaut.oci.proxy", "").strip().toLowerCase(Locale.ROOT);
-        String type = System.getProperty("io.micronaut.oci.proxy.type", "").strip();
+        String uri = System.getProperty("io.micronaut.oci.proxy", "").trim().toLowerCase(Locale.ROOT);
+        String type = System.getProperty("io.micronaut.oci.proxy.type", "").trim();
         if (uri.startsWith("https:") || "https".equalsIgnoreCase(type)) {
             // Don't include the URI, it can contain credentials
             throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the io.micronaut.oci.proxy system properties.");

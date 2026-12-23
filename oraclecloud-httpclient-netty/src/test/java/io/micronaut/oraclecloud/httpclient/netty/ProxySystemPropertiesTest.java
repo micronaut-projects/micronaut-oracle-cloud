@@ -132,7 +132,8 @@ class ProxySystemPropertiesTest {
             "https://user:pass@proxy.example:443",
             "HTTPS://user:pass@proxy.example:443",
             "https://user:pass@proxy_without_uri_host:443",
-            "https://user:pass^invalid@proxy.example:443"
+            "https://user:pass^invalid@proxy.example:443",
+            "\u0001https://user:pass@proxy.example:443"
         )) {
             SystemProperty systemProperty = new SystemProperty(P_PROXY, uri);
             try {
