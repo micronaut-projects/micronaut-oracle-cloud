@@ -23,6 +23,7 @@ import com.oracle.bmc.http.client.HttpRequest;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.client.RequestInterceptor;
 import com.oracle.bmc.http.client.StandardClientProperties;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
@@ -78,6 +79,14 @@ final class NettyHttpClient implements HttpClient {
     private static final Map<ClientProperty<?>, Object> EXPECTED_PROPERTIES;
 
     private static final boolean LEGACY_NETTY_CLIENT = Boolean.getBoolean("io.micronaut.oraclecloud.httpclient.netty.legacy-netty-client");
+
+    private static final String PROXY_PROPERTY = "io.micronaut.oci.proxy";
+    private static final String PROXY_HOST_PROPERTY = PROXY_PROPERTY + ".host";
+    private static final String PROXY_PORT_PROPERTY = PROXY_PROPERTY + ".port";
+    private static final String PROXY_USERNAME_PROPERTY = PROXY_PROPERTY + ".username";
+    private static final String PROXY_PASSWORD_PROPERTY = PROXY_PROPERTY + ".password";
+    private static final String PROXY_TYPE_PROPERTY = PROXY_PROPERTY + ".type";
+    private static final String PROXY_NON_PROXY_HOSTS_PROPERTY = PROXY_PROPERTY + ".nonProxyHosts";
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
 
@@ -255,17 +264,19 @@ final class NettyHttpClient implements HttpClient {
      * - io.micronaut.oci.proxy.password
      * - io.micronaut.oci.proxy.type (http|socks|socks5)
      * - io.micronaut.oci.proxy.nonProxyHosts (comma-separated, supports * wildcard)
+     * TLS connections to the proxy are not supported, so https is refused.
      */
     @SuppressWarnings("java:S3776")
     static void applyProxyFromSystemProperties(DefaultHttpClientConfiguration cfg, Logger log) {
+        refuseHttpsProxy();
         try {
-            final String proxyProp = System.getProperty("io.micronaut.oci.proxy");
-            final String hostProp = System.getProperty("io.micronaut.oci.proxy.host");
-            final String portProp = System.getProperty("io.micronaut.oci.proxy.port");
-            final String userProp = System.getProperty("io.micronaut.oci.proxy.username");
-            final String passProp = System.getProperty("io.micronaut.oci.proxy.password");
-            final String typeProp = System.getProperty("io.micronaut.oci.proxy.type");
-            final String nonProxyProp = System.getProperty("io.micronaut.oci.proxy.nonProxyHosts");
+            final String proxyProp = System.getProperty(PROXY_PROPERTY);
+            final String hostProp = System.getProperty(PROXY_HOST_PROPERTY);
+            final String portProp = System.getProperty(PROXY_PORT_PROPERTY);
+            final String userProp = System.getProperty(PROXY_USERNAME_PROPERTY);
+            final String passProp = System.getProperty(PROXY_PASSWORD_PROPERTY);
+            final String typeProp = System.getProperty(PROXY_TYPE_PROPERTY);
+            final String nonProxyProp = System.getProperty(PROXY_NON_PROXY_HOSTS_PROPERTY);
 
             Proxy.Type proxyType = Proxy.Type.HTTP;
             if (typeProp != null) {
@@ -364,6 +375,20 @@ final class NettyHttpClient implements HttpClient {
             if (log.isDebugEnabled()) {
                 log.debug("Ignoring OCI proxy system properties due to error: {}", e.getMessage(), e);
             }
+        }
+    }
+
+    /**
+     * TLS connections to the proxy are not supported, so fail with a clear error. This looks at the raw property,
+     * because invalid URIs are otherwise ignored. It has to be trimmed like it is for parsing.
+     */
+    private static void refuseHttpsProxy() {
+        String uri = System.getProperty(PROXY_PROPERTY, "").trim().toLowerCase(Locale.ROOT);
+        String type = System.getProperty(PROXY_TYPE_PROPERTY, "").toLowerCase(Locale.ROOT);
+        // unknown types are used as http, so also catch values with stray whitespace
+        if (uri.startsWith("https:") || type.contains("https")) {
+            // Don't include the URI in the message, it can contain user info
+            throw new ConfigurationException("TLS connections to the proxy are not supported. Use http or socks5 instead of https in the " + PROXY_PROPERTY + " and " + PROXY_TYPE_PROPERTY + " system properties.");
         }
     }
 }
