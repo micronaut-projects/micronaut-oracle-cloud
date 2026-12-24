@@ -147,7 +147,7 @@ WARNING: This feature is experimental and subject to change.
 
 The managed Netty client reads `oci.netty.*` settings:
 
-- `oci.netty.legacy-netty-client` (boolean, default `false`) — Use the legacy Netty client implementation. This is experimental and intended for migration scenarios.
+- `oci.netty.legacy-netty-client` (boolean, default `false`) — Use the legacy Netty client implementation. This is experimental and intended for migration scenarios. For async calls, the legacy client loads at most 1 MiB of an error body. Above that, the error keeps its HTTP status but has no service code or message.
 - `oci.netty.use-managed-provider-globally` (boolean, default `false`) — Enable usage of the managed Netty HTTP provider globally for SDK clients, centralizing configuration via Micronaut.
 
 Example (application.yml):
