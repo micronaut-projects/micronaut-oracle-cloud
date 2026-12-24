@@ -23,6 +23,7 @@ export class BucketControllerTest {
         Assertions.assertTrue(MockData.bucketNames.contains("test-bucket"));
 
         Assertions.assertTrue(await this.client.deleteBucket("test-bucket"));
+        Assertions.assertFalse(MockData.bucketNames.contains("test-bucket"));
     }
 
     @AfterEach
