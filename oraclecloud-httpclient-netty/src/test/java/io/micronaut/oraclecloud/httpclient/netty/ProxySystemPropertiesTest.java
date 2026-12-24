@@ -1,5 +1,7 @@
 package io.micronaut.oraclecloud.httpclient.netty;
 
+import com.oracle.bmc.http.client.HttpClientBuilder;
+import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProxySystemPropertiesTest {
@@ -121,6 +124,69 @@ class ProxySystemPropertiesTest {
         systemPropertyHost.restore();
         systemPropertyPort.restore();
         systemPropertyNph.restore();
+    }
+
+    @Test
+    void httpsProxyUriIsRefused() {
+        for (String uri : List.of(
+            "https://user:pass@proxy.example:443",
+            "HTTPS://user:pass@proxy.example:443",
+            "https://user:pass@proxy_without_uri_host:443",
+            "https://user:pass^invalid@proxy.example:443",
+            "\u0001https://user:pass@proxy.example:443"
+        )) {
+            SystemProperty systemProperty = new SystemProperty(P_PROXY, uri);
+            try {
+                assertHttpsProxyIsRefused();
+            } finally {
+                systemProperty.restore();
+            }
+        }
+    }
+
+    @Test
+    void httpsProxyTypeIsRefused() {
+        SystemProperty systemPropertyHost = new SystemProperty(P_HOST, "proxy.example");
+        SystemProperty systemPropertyPass = new SystemProperty(P_PASS, "pass");
+        try {
+            for (String type : List.of("https", "HTTPS", " https ", "\u0001https", "\u2003https")) {
+                SystemProperty systemPropertyType = new SystemProperty(P_TYPE, type);
+                try {
+                    assertHttpsProxyIsRefused();
+                } finally {
+                    systemPropertyType.restore();
+                }
+            }
+        } finally {
+            systemPropertyHost.restore();
+            systemPropertyPass.restore();
+        }
+    }
+
+    @Test
+    void httpsProxyTypeIsRefusedWithAnyUri() {
+        SystemProperty systemPropertyHost = new SystemProperty(P_HOST, "proxy.example");
+        SystemProperty systemPropertyType = new SystemProperty(P_TYPE, "https");
+        try {
+            // a blank URI is ignored in favor of the host property
+            for (String uri : List.of("//user:pass@proxy.example:443", "http://user:pass@proxy.example:443", "\u2003")) {
+                SystemProperty systemPropertyUri = new SystemProperty(P_PROXY, uri);
+                try {
+                    assertHttpsProxyIsRefused();
+                } finally {
+                    systemPropertyUri.restore();
+                }
+            }
+        } finally {
+            systemPropertyHost.restore();
+            systemPropertyType.restore();
+        }
+    }
+
+    private static void assertHttpsProxyIsRefused() {
+        HttpClientBuilder builder = new NettyHttpProvider().newBuilder().baseUri(URI.create("https://service.external"));
+        ConfigurationException e = assertThrows(ConfigurationException.class, builder::build);
+        assertFalse(e.getMessage().contains("pass"), "The message must not contain the credentials");
     }
 
     static class SystemProperty {

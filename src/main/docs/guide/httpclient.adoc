@@ -106,7 +106,7 @@ WARNING: This feature is experimental and subject to change.
 
 When the Netty HTTP client is created in an unmanaged context (i.e. not obtained from a Micronaut `ApplicationContext`), this module will map the following system properties to the Micronaut HTTP client's proxy configuration:
 
-- `io.micronaut.oci.proxy` URI form: `http://user:pass@host:port`, `https://host:443` or `socks5://host:1080`
+- `io.micronaut.oci.proxy` URI form: `http://user:pass@host:port` or `socks5://host:1080`
 - `io.micronaut.oci.proxy.host` Host name of the proxy
 - `io.micronaut.oci.proxy.port` Port number of the proxy
 - `io.micronaut.oci.proxy.username` Proxy username (optional)
@@ -138,6 +138,8 @@ java \
  -Dio.micronaut.oci.proxy.nonProxyHosts="*.internal,localhost,127.0.0.1" \
  -jar app.jar
 ----
+
+NOTE: TLS connections to the proxy are not supported. An `https` proxy URI or type is refused with an error when the client is created. Use an `http` or `socks5` proxy instead. The connection to such a proxy, including the proxy credentials, is not encrypted, even if the destination uses HTTPS.
 
 NOTE: For managed clients (obtained from Micronaut DI), configure proxy using standard Micronaut HTTP client configuration (for example `micronaut.http.services.*` or `oci.client.*`), not system properties.
 
