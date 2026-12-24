@@ -2,3 +2,8 @@ plugins {
     id 'io.micronaut.build.internal.oraclecloud-example-function'
     id 'io.micronaut.build.internal.oraclecloud-scala-example'
 }
+
+dependencies {
+    // Provides the Object Storage client as a bean when the function runs
+    implementation(projects.micronautOraclecloudBmcObjectstorage)
+}

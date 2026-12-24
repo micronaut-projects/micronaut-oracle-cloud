@@ -26,7 +26,11 @@ class MockObjectStorageFactory:
         GetNamespaceResponse.builder().value(MockData.namespace).build()
 
       override def listBuckets(request: ListBucketsRequest): ListBucketsResponse =
-        val bucketSummaries = MockData.bucketNames.asScala.map(name => BucketSummary.builder().name(name).build())
+        // One bucket per page
+        val page = Option(request.getPage).fold(0)(_.toInt)
+        val bucketSummaries = MockData.bucketNames.asScala.slice(page, page + 1)
+          .map(name => BucketSummary.builder().name(name).build())
         ListBucketsResponse.builder()
           .items(bucketSummaries.asJava)
+          .opcNextPage(if page + 1 < MockData.bucketNames.size then (page + 1).toString else null)
           .build()

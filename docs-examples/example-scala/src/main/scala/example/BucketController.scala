@@ -22,8 +22,8 @@ import scala.jdk.CollectionConverters.*
 // tag::class[]
 @Controller("/os")
 class BucketController(
-  objectStorage: ObjectStorageReactorClient,
-  tenancyIdProvider: TenancyIdProvider // <1>
+  objectStorage: ObjectStorageReactorClient, // <1>
+  tenancyIdProvider: TenancyIdProvider
 ) extends BucketOperations:
 
   private val defaultCompartmentId = Option(System.getenv("COMPARTMENT_OCID"))

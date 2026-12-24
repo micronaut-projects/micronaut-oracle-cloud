@@ -58,10 +58,14 @@ class BucketControllerTest:
   @Test
   @Order(4)
   def testDeleteBucket(): Unit =
+    MockData.bucketNames.add("b1")
+    MockData.bucketNames.add(testBucket)
+
     val response = FnHttpTest.invoke(HttpRequest.DELETE[Any](createDeleteUri), sharedClasses)
 
     assertEquals(OK, response.status)
     assertEquals("true", response.body)
+    assertEquals(util.List.of("b1"), MockData.bucketNames)
 
   @AfterEach
   def cleanup(): Unit = MockData.reset()

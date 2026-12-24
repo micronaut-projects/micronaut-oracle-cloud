@@ -38,6 +38,7 @@ class ListBucketsFunction extends OciFunction: // <1>
       .compartmentId(tenantIdProvider.getTenancyId)
       .build()
 
-    objectStorage.listBuckets(listBucketsRequest)
-      .getItems.asScala.map(_.getName).toList
+    // The paginator sends further requests until all pages are read
+    objectStorage.getPaginators.listBucketsRecordIterator(listBucketsRequest)
+      .asScala.map(_.getName).toList
   // end::method[]

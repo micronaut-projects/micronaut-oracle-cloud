@@ -4,5 +4,7 @@ plugins {
 }
 
 dependencies {
+    // Provides the Object Storage client as a bean when the function runs
+    implementation(projects.micronautOraclecloudBmcObjectstorage)
     compileOnly(mnSerde.micronaut.serde.processor)
 }
