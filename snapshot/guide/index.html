@@ -1407,7 +1407,7 @@ This feature is experimental and subject to change.
 <div class="ulist">
 <ul>
 <li>
-<p><code>io.micronaut.oci.proxy</code> URI form: <code><a href="http://user:pass@host:port" class="bare">http://user:pass@host:port</a></code>, <code><a href="https://host:443" class="bare">https://host:443</a></code> or <code>socks5://host:1080</code></p>
+<p><code>io.micronaut.oci.proxy</code> URI form: <code><a href="http://user:pass@host:port" class="bare">http://user:pass@host:port</a></code> or <code>socks5://host:1080</code></p>
 </li>
 <li>
 <p><code>io.micronaut.oci.proxy.host</code> Host name of the proxy</p>
@@ -1455,6 +1455,18 @@ This feature is experimental and subject to change.
  -Dio.micronaut.oci.proxy.nonProxyHosts="*.internal,localhost,127.0.0.1" \
  -jar app.jar</code></pre>
 </div>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+TLS connections to the proxy are not supported. An <code>https</code> proxy URI or type is refused with an error when the client is created. Use an <code>http</code> or <code>socks5</code> proxy instead. The connection to such a proxy, including the proxy credentials, is not encrypted, even if the destination uses HTTPS.
+</td>
+</tr>
+</table>
 </div>
 <div class="admonitionblock note">
 <table>
