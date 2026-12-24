@@ -20,6 +20,7 @@ import com.oracle.bmc.ClientConfiguration;
 import com.oracle.bmc.http.client.ClientProperty;
 import com.oracle.bmc.http.client.HttpClient;
 import com.oracle.bmc.http.client.HttpRequest;
+import com.oracle.bmc.http.client.HttpResponse;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.client.RequestInterceptor;
 import com.oracle.bmc.http.client.StandardClientProperties;
@@ -63,6 +64,8 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -71,6 +74,12 @@ import static io.micronaut.oraclecloud.httpclient.netty.NettyClientProperties.OC
 
 @Internal
 final class NettyHttpClient implements HttpClient {
+    /**
+     * Limits the virtual threads for error responses that {@link #blockingIoExecutor} rejects, because each of them
+     * holds a response.
+     */
+    static final Semaphore FALLBACK_PERMITS = new Semaphore(256);
+
     /**
      * Default settings of {@link ClientConfiguration}. They are set by BaseClient,
      * so we ignore them if they are the default value.
@@ -169,12 +178,96 @@ final class NettyHttpClient implements HttpClient {
         return connectionManager == null ? ByteBufAllocator.DEFAULT : connectionManager.alloc();
     }
 
-    static <T> CompletionStage<T> offloadFailure(CompletionStage<T> stage, @Nullable Executor executor) {
-        if (executor == null) {
-            return stage;
+    /**
+     * Move the completion of a request off the event loop where the OCI SDK can block in its callbacks.
+     *
+     * @param stage        The response stage
+     * @param syncExecutor The executor of the sync caller, or {@code null} for an async request
+     * @return The stage to return to the SDK
+     */
+    CompletionStage<HttpResponse> offload(CompletionStage<HttpResponse> stage, @Nullable Executor syncExecutor) {
+        if (syncExecutor == null) {
+            CompletableFuture<HttpResponse> result = new CompletableFuture<>();
+            stage.whenComplete((response, failure) -> {
+                if (failure != null) {
+                    result.completeExceptionally(failure);
+                    return;
+                }
+                try {
+                    int status = response.status();
+                    // same definition of success as in the SDK
+                    if ((status >= 200 && status < 300) || status == 304) {
+                        complete(result, response);
+                    } else {
+                        // Load the body first, so that the SDK can handle the error in a single executor task. It does
+                        // not have to wait for the body on the event loop.
+                        ((BufferableHttpResponse) response).bufferBody()
+                            .whenComplete((body, bodyFailure) -> completeOnExecutor(result, response));
+                    }
+                } catch (Throwable t) {
+                    fail(result, response, t);
+                }
+            });
+            return result;
         }
         // Failed stages must also use the sync caller: OCI retry callbacks can sleep.
-        return stage.exceptionallyComposeAsync(CompletableFuture::failedFuture, executor);
+        return stage.exceptionallyComposeAsync(CompletableFuture::failedFuture, syncExecutor);
+    }
+
+    /**
+     * Complete an async call with an error response. The SDK handles the error in the callbacks of the future, and
+     * refreshes the auth token with a blocking call after a 401, so they must not run on the event loop.
+     *
+     * @param result   The future to complete
+     * @param response The error response, with a buffered body
+     */
+    private void completeOnExecutor(CompletableFuture<HttpResponse> result, HttpResponse response) {
+        // Complete the future in the task, so that the callbacks cannot run on the current thread.
+        Runnable task = () -> complete(result, response);
+        try {
+            try {
+                blockingIoExecutor.execute(task);
+            } catch (RejectedExecutionException e) {
+                // the client was closed, or the executor is bounded and busy
+                executeFallback(task);
+            }
+        } catch (Throwable t) {
+            // Overloaded. This is not a 401 for the SDK, so it does not refresh the token.
+            fail(result, response, t);
+        }
+    }
+
+    private static void complete(CompletableFuture<HttpResponse> result, HttpResponse response) {
+        if (!result.complete(response)) {
+            // the call was cancelled, nobody else closes the response
+            response.close();
+        }
+    }
+
+    private static void fail(CompletableFuture<HttpResponse> result, HttpResponse response, Throwable failure) {
+        result.completeExceptionally(failure);
+        response.close();
+    }
+
+    static void executeFallback(Runnable task) {
+        if (!FALLBACK_PERMITS.tryAcquire()) {
+            throw new RejectedExecutionException("Too many error responses are being handled");
+        }
+        boolean started = false;
+        try {
+            Thread.ofVirtual().name("oci-client-callback").start(() -> {
+                try {
+                    task.run();
+                } finally {
+                    FALLBACK_PERMITS.release();
+                }
+            });
+            started = true;
+        } finally {
+            if (!started) {
+                FALLBACK_PERMITS.release();
+            }
+        }
     }
 
     String baseUri() {
