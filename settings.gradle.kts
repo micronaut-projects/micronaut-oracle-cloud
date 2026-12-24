@@ -15,7 +15,7 @@ pluginManagement {
 }
 
 plugins {
-    id("io.micronaut.build.shared.settings") version "8.2.10"
+    id("io.micronaut.build.shared.settings") version "8.3.0"
     id("me.champeau.includegit") version "0.3.2"
     id("io.micronaut.build.internal.ocisdk")
 }
@@ -97,16 +97,5 @@ gitRepositories {
         codeReady {
             importProjectsAsGradle(checkoutDirectory)
         }
-    }
-}
-
-dependencyResolutionManagement {
-    repositories {
-
-        maven {
-            name = providers.gradleProperty("mavenCentralMirrorName").get()
-            url = uri(providers.gradleProperty("mavenCentralMirrorUrl").get())
-        }
-        mavenCentral()
     }
 }
