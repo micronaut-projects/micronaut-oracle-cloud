@@ -10,3 +10,7 @@ dependencies {
     implementation(projects.micronautOraclecloudBmcObjectstorage)
     implementation(projects.micronautOraclecloudBmcVault)
 }
+
+application {
+    mainClass = 'io.micronaut.context.typescript.TypeScriptApplication'
+}
