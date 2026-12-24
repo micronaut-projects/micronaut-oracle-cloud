@@ -19,6 +19,16 @@ The following example creates a bucket:
 
 snippet::example.BucketController[project-base="docs-examples/example", source="main", tags="method", indent="0"]
 
+[.lang-java.lang-kotlin.lang-groovy.lang-python]
+--
 <1> First, a request to obtain the namespace is sent
 <2> Then with the response the `flatMap` operator is used to send another request to create a bucket
 <3> Finally, the location of the bucket is returned in the response
+--
+
+[.lang-typescript]
+--
+<1> First, a request to obtain the namespace is sent; `await` waits for the response of the `Mono` without blocking the event loop
+<2> Then with the response another request is sent to create a bucket
+<3> Finally, the location of the bucket is returned in the response
+--
