@@ -18,6 +18,3 @@ dependencies {
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
-
-// The examples are not packaged
-["startScripts", "distZip", "distTar"].each { tasks.named(it) { enabled = false } }
