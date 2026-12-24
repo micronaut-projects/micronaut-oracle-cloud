@@ -10,6 +10,7 @@ oracle-database-security = "21.24.0.0"
 oci = "3.101.0"
 protobuf = '0.10.1'
 shadow = '9.6.1'
+scala = "3.9.0"
 slf4j-jcl = '2.0.20'
 jackson2 = "2.23.0"
 managed-apache-http-core5 = "5.4.4"
@@ -20,6 +21,7 @@ micronaut-kotlin = "5.1.0"
 micronaut-kubernetes = "9.1.0"
 micronaut-reactor = "4.3.0"
 micronaut-rxjava2 = "2.9.0"
+micronaut-scala = "1.0.0-M3"
 micronaut-serde = "3.2.6"
 micronaut-servlet = "6.2.2"
 micronaut-sql = "7.2.1"
@@ -81,6 +83,9 @@ slf4j-jcl = { module = 'org.slf4j:jcl-over-slf4j', version.ref = 'slf4j-jcl' }
 jackson2-databind = { module = 'com.fasterxml.jackson.core:jackson-databind', version.ref = 'jackson2' }
 
 #plugins
+micronaut-inject-scala = { module = "io.micronaut.scala:micronaut-inject-scala_3.9.0", version.ref = "micronaut-scala" }
+micronaut-runtime-scala = { module = "io.micronaut.scala:micronaut-runtime-scala", version.ref = "micronaut-scala" }
+scala3-library = { module = "org.scala-lang:scala3-library_3", version.ref = "scala" }
 micronaut-gradle-plugin = { module = "io.micronaut.gradle:micronaut-gradle-plugin", version.ref="micronaut-gradle-plugin" }
 protobuf-gradle-plugin = { module = "com.google.protobuf:protobuf-gradle-plugin", version.ref = "protobuf" }
 shadow-plugin = { module = "com.gradleup.shadow:shadow-gradle-plugin", version.ref = "shadow" }

@@ -1,0 +1,8 @@
+plugins {
+    id 'io.micronaut.build.internal.oraclecloud-example-httpfunction'
+    id 'io.micronaut.build.internal.oraclecloud-scala-example'
+}
+
+dependencies {
+    compileOnly(mnSerde.micronaut.serde.processor)
+}
