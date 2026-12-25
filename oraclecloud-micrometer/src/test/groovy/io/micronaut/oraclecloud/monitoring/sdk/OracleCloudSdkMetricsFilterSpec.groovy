@@ -136,7 +136,7 @@ class OracleCloudSdkMetricsFilterSpec extends Specification {
         def meter = meterRegistry.getMeters().find(x -> x.getId().toString().contains("oci.sdk.client"))
         meter.id.getTag("host") == "localhost"
         meter.id.getTag("http_method") == "GET"
-        meter.id.getTag("exception") == "HttpClientException"
+        meter.id.getTag("exception") == "UnprocessedRequestException"
         meter.id.getTag("class_and_method") == "MonitoringClient.getAlarm"
 
         cleanup:
