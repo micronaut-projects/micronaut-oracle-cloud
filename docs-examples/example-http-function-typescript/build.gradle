@@ -1,0 +1,8 @@
+plugins {
+    id 'io.micronaut.build.internal.oraclecloud-example-httpfunction'
+    id 'io.micronaut.build.internal.oraclecloud-typescript-example'
+}
+
+dependencies {
+    implementation(projects.micronautOraclecloudBmcObjectstorage)
+}
