@@ -29,9 +29,11 @@ class BucketControllerTest:
 
     val location = client.createBucket(bucketName).block()
     assertNotNull(location)
+    assertEquals(List("b1", "b2", bucketName), MockData.bucketNames.toList)
 
     val result = client.deleteBucket(bucketName).block()
     assertTrue(result)
+    assertEquals(List("b1", "b2"), MockData.bucketNames.toList)
 
   @AfterEach
   def cleanup(): Unit = MockData.reset()
