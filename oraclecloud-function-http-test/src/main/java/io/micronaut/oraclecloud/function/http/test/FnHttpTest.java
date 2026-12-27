@@ -164,6 +164,7 @@ public final class FnHttpTest {
             FnTestingRule fn = FnTestingRule.createDefault();
             fn.addSharedClassPrefix("org.slf4j.");
             fn.addSharedClassPrefix("com.sun.");
+            fn.addFeature(new PythonRuntimeClassesFeature());
             if (sharedClasses != null) {
                 for (Class<?> c : sharedClasses) {
                     fn.addSharedClass(c);
