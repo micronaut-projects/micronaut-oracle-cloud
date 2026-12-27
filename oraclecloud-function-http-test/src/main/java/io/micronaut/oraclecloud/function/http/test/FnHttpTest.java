@@ -55,6 +55,7 @@ import static io.micronaut.http.HttpStatus.OK;
 public final class FnHttpTest {
 
     private static final Argument<String> STRING = Argument.of(String.class);
+    private static final String FN_HTTP_HEADER_PREFIX = "Fn-Http-H-";
 
     /**
      * Invoke a function via HTTP.
@@ -177,7 +178,7 @@ public final class FnHttpTest {
 
             request.getHeaders().forEach((s, values) -> {
                 for (String v : values) {
-                    eventBuilder.withHeader("Fn-Http-H-" + s, v);
+                    eventBuilder.withHeader(FN_HTTP_HEADER_PREFIX + s, v);
                 }
             });
             I b = request.getBody().orElse(null);
@@ -237,8 +238,8 @@ public final class FnHttpTest {
             this.conversionService = conversionService;
             Map<String, List<String>> headers = new LinkedHashMap<>();
             outputEvent.getHeaders().asMap().forEach((key, strings) -> {
-                if (key.startsWith("Fn-Http-H-")) {
-                    String httpKey = key.substring("Fn-Http-H-".length());
+                if (key.startsWith(FN_HTTP_HEADER_PREFIX)) {
+                    String httpKey = key.substring(FN_HTTP_HEADER_PREFIX.length());
                     if (httpKey.length() > 0) {
                         headers.put(httpKey, strings);
                     }

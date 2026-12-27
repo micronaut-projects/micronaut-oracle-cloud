@@ -50,7 +50,7 @@ final class PythonRuntimeClassesFeature implements FnTestingRuleFeature {
         for (String className : CLASS_NAMES) {
             try {
                 functionClassLoader.loadClass(className);
-            } catch (ClassNotFoundException e) {
+            } catch (ClassNotFoundException _) {
                 // not a Python function, or a version of Micronaut Core without this class
             }
         }
