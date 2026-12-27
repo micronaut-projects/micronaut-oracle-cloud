@@ -39,7 +39,7 @@ class PythonRuntimeClassesFeatureTest {
     void withoutTheFeatureItFindsTheClassesOfTheTest() {
         FnTestingRule fn = FnTestingRule.createDefault();
 
-        assertEquals(PythonRuntimeClassesFeature.CLASS_NAMES.toString(), classesOfAnotherClassLoader(fn));
+        assertEquals(HostClassLookupFunction.CLASS_NAMES.toString(), classesOfAnotherClassLoader(fn));
     }
 
     @Test
@@ -61,12 +61,21 @@ class PythonRuntimeClassesFeatureTest {
      */
     public static class HostClassLookupFunction {
 
+        // the classes that the Python runtime of Micronaut Core looks up by name
+        static final List<String> CLASS_NAMES = List.of(
+            "io.micronaut.context.python.PythonHostMembers",
+            "io.micronaut.context.python.PythonAsyncioRuntime",
+            "io.micronaut.context.python.PythonAsyncioStreams",
+            "io.micronaut.context.python.PythonJavaBases",
+            "io.micronaut.context.python.PythonExceptions"
+        );
+
         public String classesOfAnotherClassLoader() throws ClassNotFoundException {
             ClassLoader functionClassLoader = getClass().getClassLoader();
             ClassLoader hostClassLoader = new ClassLoader(functionClassLoader) {
             };
             List<String> names = new ArrayList<>();
-            for (String name : PythonRuntimeClassesFeature.CLASS_NAMES) {
+            for (String name : CLASS_NAMES) {
                 if (hostClassLoader.loadClass(name).getClassLoader() != functionClassLoader) {
                     names.add(name);
                 }
