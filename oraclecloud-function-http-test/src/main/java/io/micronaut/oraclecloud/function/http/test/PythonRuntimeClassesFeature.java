@@ -32,7 +32,7 @@ import java.util.List;
  */
 final class PythonRuntimeClassesFeature implements FnTestingRuleFeature {
 
-    private static final List<String> CLASS_NAMES = List.of(
+    static final List<String> CLASS_NAMES = List.of(
         "io.micronaut.context.python.PythonHostMembers",
         "io.micronaut.context.python.PythonAsyncioRuntime",
         "io.micronaut.context.python.PythonAsyncioStreams",
