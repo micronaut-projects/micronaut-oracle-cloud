@@ -94,6 +94,11 @@ final class NettyHttpClient implements HttpClient {
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
 
     /**
+     * Part of the message of the {@link HttpClientException} that Micronaut wraps connect and TLS handshake failures in.
+     */
+    private static final String CONNECT_ERROR = "Connect Error: ";
+
+    /**
      * Message of the exception from {@link io.netty.handler.ssl.SslHandler} when it can't write handshake data.
      */
     private static final String TLS_WRITE_FAILURE = "failure when writing TLS control frames";
@@ -216,7 +221,7 @@ final class NettyHttpClient implements HttpClient {
         // these exceptions will allow the client to retry the request
         // Connect and TLS handshake failures are wrapped in a HttpClientException. The SDK retry code checks the causes
         // itself, but its circuit breaker only checks the outer exception.
-        return isTransient(e) || (e instanceof HttpClientException && (isTransient(e.getCause()) || isConnectFailure(e.getCause())));
+        return isTransient(e) || (e instanceof HttpClientException && (isTransient(e.getCause()) || isConnectFailure(e)));
     }
 
     private static boolean isTransient(@Nullable Throwable e) {
@@ -231,11 +236,17 @@ final class NettyHttpClient implements HttpClient {
     }
 
     /**
-     * Failures that are only transient if they come from connecting, i.e. if they are wrapped in a
-     * {@link HttpClientException}. Reading the request body from a closed file, for example, also fails with a
+     * Failures that are only transient if they come from connecting, when the request has not been sent yet. For
+     * example, reading the request body from a closed file or reading the response can also fail with a
      * {@link ClosedChannelException}.
      */
-    private static boolean isConnectFailure(@Nullable Throwable e) {
+    private static boolean isConnectFailure(Exception clientException) {
+        // Micronaut has no specific type for connect errors. The message can have the service ID as a prefix
+        String message = clientException.getMessage();
+        if (message == null || !message.contains(CONNECT_ERROR)) {
+            return false;
+        }
+        Throwable e = clientException.getCause();
         return e instanceof UnknownHostException ||
             // closed during the TLS handshake
             e instanceof ClosedChannelException ||

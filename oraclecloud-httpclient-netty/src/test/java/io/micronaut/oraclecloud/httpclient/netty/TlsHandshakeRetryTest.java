@@ -4,6 +4,8 @@ import com.oracle.bmc.circuitbreaker.CircuitBreakerConfiguration;
 import com.oracle.bmc.circuitbreaker.OciCircuitBreaker;
 import com.oracle.bmc.http.client.HttpClient;
 import com.oracle.bmc.http.client.HttpProvider;
+import com.oracle.bmc.http.client.HttpRequest;
+import com.oracle.bmc.http.client.HttpResponse;
 import com.oracle.bmc.http.client.Method;
 import com.oracle.bmc.http.internal.CircuitBreakerHelper;
 import com.oracle.bmc.http.internal.ClientCall;
@@ -124,9 +126,38 @@ class TlsHandshakeRetryTest {
              HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(URI.create("https://localhost")).build()) {
             // a real reset is reported like this or as a ClosedChannelException, depending on the timing
             SSLException reset = new SSLException("failure when writing TLS control frames", new IOException("Connection reset by peer"));
-            Assertions.assertTrue(client.isProcessingException(new HttpClientException("Connect Error", reset)));
-            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error", new SSLException("Received fatal alert: handshake_failure"))));
-            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error", new SSLException("Invalid status response", new IOException("Malformed response")))));
+            Assertions.assertTrue(client.isProcessingException(new HttpClientException("Connect Error: test", reset)));
+            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error: test", new SSLException("Received fatal alert: handshake_failure"))));
+            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error: test", new SSLException("Invalid status response", new IOException("Malformed response")))));
+        }
+    }
+
+    @Test
+    void responseFailureIsNotRetried() throws Exception {
+        OciNettyClientFilter<Object> filter = new OciNettyClientFilter<>() {
+            @Override
+            public Object beforeRequest(HttpRequest request) {
+                return null;
+            }
+
+            @Override
+            public HttpResponse afterResponse(HttpRequest request, HttpResponse response, Throwable throwable, Object context) {
+                // this is how the Micronaut client wraps failures after the request has been sent
+                throw new HttpClientException("Error occurred reading HTTP response: null", new ClosedChannelException());
+            }
+        };
+        try (ApplicationContext context = ApplicationContext.run();
+             EmbeddedServer server = context.getBean(EmbeddedServer.class).start();
+             HttpClient client = new NettyHttpProvider().newBuilder()
+                 .baseUri(server.getURI())
+                 .property(NettyClientProperties.OCI_NETTY_CLIENT_FILTERS_KEY, List.of(filter))
+                 .build()) {
+
+            AtomicInteger retries = new AtomicInteger();
+            Exception e = Assertions.assertThrows(Exception.class, () -> call(client, null, retries));
+
+            Assertions.assertInstanceOf(ClosedChannelException.class, rootCause(e));
+            Assertions.assertEquals(0, retries.get());
         }
     }
 
