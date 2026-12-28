@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     compileOnly(projects.micronautOraclecloudFunctionHttp)
+    compileOnly(mn.micronaut.context.python)
     implementation(libs.fn.testing.junit4)
     implementation(mn.micronaut.http.server)
 }
