@@ -11,6 +11,7 @@ import com.oracle.bmc.model.BmcException;
 import com.oracle.bmc.retrier.RetryConfiguration;
 import com.oracle.bmc.waiter.MaxAttemptsTerminationStrategy;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.http.client.exceptions.HttpClientException;
 import io.micronaut.runtime.server.EmbeddedServer;
 import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import org.junit.jupiter.api.Assertions;
@@ -19,16 +20,21 @@ import org.junit.jupiter.api.Timeout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.channels.ClosedChannelException;
 import java.security.cert.CertificateException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -47,7 +53,7 @@ class TlsHandshakeRetryTest {
     }
 
     private void checkHandshakeTimeoutIsRetried(boolean legacy) throws Exception {
-        try (SilentServer server = new SilentServer();
+        try (BrokenTlsServer server = new BrokenTlsServer(false);
              ApplicationContext context = ApplicationContext.run(Map.of(
                  "oci.client.ssl.handshake-timeout", "300ms",
                  "oci.netty.legacy-netty-client", legacy
@@ -66,6 +72,96 @@ class TlsHandshakeRetryTest {
             Assertions.assertTrue(server.twoConnections.await(10, TimeUnit.SECONDS));
             Assertions.assertEquals(2, server.connections.size());
             Assertions.assertFalse(circuitBreaker.tryAcquirePermission(), "Both timeouts should count as failures and open the circuit breaker");
+        }
+    }
+
+    @Test
+    void closedHandshakeIsRetried() throws Exception {
+        checkClosedHandshakeIsRetried(false);
+    }
+
+    @Test
+    void legacyClosedHandshakeIsRetried() throws Exception {
+        checkClosedHandshakeIsRetried(true);
+    }
+
+    private void checkClosedHandshakeIsRetried(boolean legacy) throws Exception {
+        try (BrokenTlsServer server = new BrokenTlsServer(true)) {
+            checkConnectFailureIsRetried(legacy, server.uri(), ClosedChannelException.class);
+            Assertions.assertEquals(2, server.connections.size());
+        }
+    }
+
+    @Test
+    void unknownHostIsRetried() throws Exception {
+        checkConnectFailureIsRetried(false, URI.create("https://unknown-host.invalid"), UnknownHostException.class);
+    }
+
+    @Test
+    void legacyUnknownHostIsRetried() throws Exception {
+        checkConnectFailureIsRetried(true, URI.create("https://unknown-host.invalid"), UnknownHostException.class);
+    }
+
+    private void checkConnectFailureIsRetried(boolean legacy, URI uri, Class<? extends Throwable> expectedCause) throws Exception {
+        try (ApplicationContext context = ApplicationContext.run(Map.of("oci.netty.legacy-netty-client", legacy));
+             HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(uri).build()) {
+
+            OciCircuitBreaker circuitBreaker = CircuitBreakerHelper.makeCircuitBreaker(client, CircuitBreakerConfiguration.builder()
+                .minimumNumberOfCalls(2)
+                .build());
+            AtomicInteger retries = new AtomicInteger();
+            BmcException e = Assertions.assertThrows(BmcException.class, () -> call(client, circuitBreaker, retries));
+
+            Assertions.assertInstanceOf(expectedCause, rootCause(e));
+            Assertions.assertEquals(1, retries.get());
+            Assertions.assertFalse(circuitBreaker.tryAcquirePermission(), "Both failures should count and open the circuit breaker");
+        }
+    }
+
+    @Test
+    void resetWhileWritingHandshakeIsRetried() throws Exception {
+        try (ApplicationContext context = ApplicationContext.run();
+             HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(URI.create("https://localhost")).build()) {
+            // a real reset is reported like this or as a ClosedChannelException, depending on the timing
+            SSLException reset = new SSLException("failure when writing TLS control frames", new IOException("Connection reset by peer"));
+            Assertions.assertTrue(client.isProcessingException(new HttpClientException("Connect Error", reset)));
+            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error", new SSLException("Received fatal alert: handshake_failure"))));
+            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error", new SSLException("Invalid status response", new IOException("Malformed response")))));
+        }
+    }
+
+    @Test
+    void closedRequestBodyIsNotRetried() throws Exception {
+        checkClosedRequestBodyIsNotRetried(false);
+    }
+
+    @Test
+    void legacyClosedRequestBodyIsNotRetried() throws Exception {
+        checkClosedRequestBodyIsNotRetried(true);
+    }
+
+    private void checkClosedRequestBodyIsNotRetried(boolean legacy) throws Exception {
+        try (ApplicationContext context = ApplicationContext.run(Map.of("oci.netty.legacy-netty-client", legacy));
+             EmbeddedServer server = context.getBean(EmbeddedServer.class).start();
+             HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(server.getURI()).build()) {
+
+            InputStream closedFile = new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    throw new ClosedChannelException();
+                }
+            };
+            Throwable failure = Assertions.assertThrows(ExecutionException.class, () -> client.createRequest(Method.POST)
+                .appendPathPart("/")
+                .body(closedFile, 10L)
+                .execute()
+                .toCompletableFuture()
+                .get(10, TimeUnit.SECONDS));
+
+            Assertions.assertInstanceOf(ClosedChannelException.class, rootCause(failure));
+            for (Throwable t = failure; t != null; t = t.getCause()) {
+                Assertions.assertFalse(client.isProcessingException((Exception) t), t::toString);
+            }
         }
     }
 
@@ -125,24 +221,30 @@ class TlsHandshakeRetryTest {
     }
 
     /**
-     * Server that accepts TCP connections but never answers the TLS client hello.
+     * Server that accepts TCP connections but never answers the TLS client hello. It either stays silent or closes the
+     * connection.
      */
-    private static final class SilentServer implements AutoCloseable {
+    private static final class BrokenTlsServer implements AutoCloseable {
         final List<Socket> connections = new CopyOnWriteArrayList<>();
         final CountDownLatch twoConnections = new CountDownLatch(2);
         private final ServerSocket serverSocket = new ServerSocket(0, 50, InetAddress.getByName("localhost"));
 
-        SilentServer() throws IOException {
+        BrokenTlsServer(boolean closeAfterClientHello) throws IOException {
             Thread acceptor = new Thread(() -> {
                 try {
                     while (true) {
-                        connections.add(serverSocket.accept());
+                        Socket connection = serverSocket.accept();
+                        connections.add(connection);
+                        if (closeAfterClientHello) {
+                            connection.getInputStream().read(new byte[8192]);
+                            connection.close();
+                        }
                         twoConnections.countDown();
                     }
                 } catch (IOException ignored) {
                     // server closed
                 }
-            }, "silent-server");
+            }, "broken-tls-server");
             acceptor.setDaemon(true);
             acceptor.start();
         }

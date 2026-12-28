@@ -42,6 +42,7 @@ import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
@@ -50,6 +51,8 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
@@ -87,6 +90,11 @@ final class NettyHttpClient implements HttpClient {
     private static final String PROXY_NON_PROXY_HOSTS_PROPERTY = PROXY_PROPERTY + ".nonProxyHosts";
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
+
+    /**
+     * Message of the exception from {@link io.netty.handler.ssl.SslHandler} when it can't write handshake data.
+     */
+    private static final String TLS_WRITE_FAILURE = "failure when writing TLS control frames";
 
     final boolean legacyNettyClient;
     final boolean hasContext;
@@ -205,7 +213,7 @@ final class NettyHttpClient implements HttpClient {
         // these exceptions will allow the client to retry the request
         // Connect and TLS handshake failures are wrapped in a HttpClientException. The SDK retry code checks the causes
         // itself, but its circuit breaker only checks the outer exception.
-        return isTransient(e) || (e instanceof HttpClientException && isTransient(e.getCause()));
+        return isTransient(e) || (e instanceof HttpClientException && (isTransient(e.getCause()) || isConnectFailure(e.getCause())));
     }
 
     private static boolean isTransient(@Nullable Throwable e) {
@@ -217,6 +225,20 @@ final class NettyHttpClient implements HttpClient {
             e instanceof io.micronaut.http.client.exceptions.ReadTimeoutException ||
             e instanceof ResponseClosedException ||
             e instanceof SocketException;
+    }
+
+    /**
+     * Failures that are only transient if they come from connecting, i.e. if they are wrapped in a
+     * {@link HttpClientException}. Reading the request body from a closed file, for example, also fails with a
+     * {@link ClosedChannelException}.
+     */
+    private static boolean isConnectFailure(@Nullable Throwable e) {
+        return e instanceof UnknownHostException ||
+            // closed during the TLS handshake
+            e instanceof ClosedChannelException ||
+            // reset while netty writes handshake data. Netty has no specific type for this, and other SSLExceptions with an
+            // IOException as the cause can be permanent, e.g. a malformed OCSP response
+            (e instanceof SSLException && TLS_WRITE_FAILURE.equals(e.getMessage()) && e.getCause() instanceof IOException);
     }
 
     @Override
