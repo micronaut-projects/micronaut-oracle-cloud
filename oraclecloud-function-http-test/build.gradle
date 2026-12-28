@@ -14,4 +14,6 @@ dependencies {
 tasks.withType(Test).configureEach {
     // The class loader of the Fn testing library defines classes without a source location, which JaCoCo skips by default
     extensions.findByType(JacocoTaskExtension)?.includeNoLocationClasses = true
+    // Interprets Python without the JIT compiler of the JVM, whose GraalVM version may not match the one of the Python libraries
+    systemProperty('truffle.TruffleRuntime', 'com.oracle.truffle.api.impl.DefaultTruffleRuntime')
 }
