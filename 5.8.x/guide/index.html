@@ -161,7 +161,7 @@
         <h1>Micronaut Oracle Cloud</h1>
         <p></p>
         <p>Provides integration between Micronaut and Oracle Cloud</p>
-        <p><strong>Version:</strong> 5.8.2 </p>
+        <p><strong>Version:</strong> 5.8.3 </p>
     </div>
     
 <h1 id="introduction"><a class="anchor" href="#introduction"></a>1 Introduction</h1>
@@ -1335,6 +1335,9 @@ This allows you to configure TLS, proxy settings, timeouts, connection pool size
 </ul>
 </div>
 <div class="paragraph">
+<p>TLS stays enabled when you set a TLS option for a single service, such as <code>oci.clients.objectstorage.ssl.handshake-timeout</code>. To disable TLS for a service, set <code>oci.clients.objectstorage.ssl.enabled</code> to <code>false</code>.</p>
+</div>
+<div class="paragraph">
 <p>You can find a client’s service ID by checking the factory class that creates it or directly by client name. For example:</p>
 </div>
 <div class="ulist">
@@ -1346,6 +1349,10 @@ This allows you to configure TLS, proxy settings, timeouts, connection pool size
 <p>ObjectStorageClientFactory produces ObjectStorageClient → objectstorage.</p>
 </li>
 </ul>
+</div>
+<div class="paragraph">
+<p>The TLS handshake timeout defaults to 10 seconds. To change it, set <code>oci.client.ssl.handshake-timeout</code>.
+A TLS handshake timeout is subject to the retry policy of the OCI SDK, like connection failures and read timeouts, so a call can wait for multiple attempts and the delays between them before it fails.</p>
 </div>
 <div class="admonitionblock note">
 <table>
@@ -1400,7 +1407,7 @@ This feature is experimental and subject to change.
 <div class="ulist">
 <ul>
 <li>
-<p><code>io.micronaut.oci.proxy</code> URI form: <code><a href="http://user:pass@host:port" class="bare">http://user:pass@host:port</a></code>, <code><a href="https://host:443" class="bare">https://host:443</a></code> or <code>socks5://host:1080</code></p>
+<p><code>io.micronaut.oci.proxy</code> URI form: <code><a href="http://user:pass@host:port" class="bare">http://user:pass@host:port</a></code> or <code>socks5://host:1080</code></p>
 </li>
 <li>
 <p><code>io.micronaut.oci.proxy.host</code> Host name of the proxy</p>
@@ -1448,6 +1455,18 @@ This feature is experimental and subject to change.
  -Dio.micronaut.oci.proxy.nonProxyHosts="*.internal,localhost,127.0.0.1" \
  -jar app.jar</code></pre>
 </div>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+TLS connections to the proxy are not supported. An <code>https</code> proxy URI or type is refused with an error when the client is created. Use an <code>http</code> or <code>socks5</code> proxy instead. The connection to such a proxy, including the proxy credentials, is not encrypted, even if the destination uses HTTPS.
+</td>
+</tr>
+</table>
 </div>
 <div class="admonitionblock note">
 <table>
