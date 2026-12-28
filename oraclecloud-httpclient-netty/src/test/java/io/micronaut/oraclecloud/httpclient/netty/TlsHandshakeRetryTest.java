@@ -137,7 +137,7 @@ class TlsHandshakeRetryTest {
         OciNettyClientFilter<Object> filter = new OciNettyClientFilter<>() {
             @Override
             public Object beforeRequest(HttpRequest request) {
-                return null;
+                return request;
             }
 
             @Override
