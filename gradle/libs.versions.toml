@@ -1,6 +1,6 @@
 [versions]
-micronaut = "5.2.23"
-micronaut-platform = "5.2.6"
+micronaut = "5.3.3"
+micronaut-platform = "5.2.9"
 fn = '1.1.28'
 graal-svm = "25.0.5"
 javapoet = '1.13.0'
@@ -35,6 +35,7 @@ micronaut-validation = "5.2.1"
 commons-lang3 = "3.22.0"
 #https://ossindex.sonatype.org/vulnerability/CVE-2025-53864?component-type=maven&component-name=com.google.code.gson%2Fgson
 gson = "2.15.0"
+
 [libraries]
 # Core
 micronaut-core = { module = 'io.micronaut:micronaut-core-bom', version.ref = 'micronaut' }
