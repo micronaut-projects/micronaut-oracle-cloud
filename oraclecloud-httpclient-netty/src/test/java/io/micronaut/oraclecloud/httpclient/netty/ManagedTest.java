@@ -5,6 +5,7 @@ import com.oracle.bmc.auth.AuthenticationDetailsProvider;
 import com.oracle.bmc.http.client.HttpClientBuilder;
 import com.oracle.bmc.objectstorage.ObjectStorageClient;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Property;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.annotation.Requires;
@@ -53,9 +54,9 @@ public class ManagedTest {
         public MockProvider(
             RawHttpClientRegistry mnHttpClientRegistry, @Named(TaskExecutors.BLOCKING) ExecutorService ioExecutor,
             ObjectMapper jsonMapper, OciSerdeConfiguration ociSerdeConfiguration, OciSerializationConfiguration ociSerializationConfiguration,
-            List<OciNettyClientFilter<?>> nettyClientFilters, OciNettyConfiguration configuration
+            List<OciNettyClientFilter<?>> nettyClientFilters, OciNettyConfiguration configuration, BeanContext beanContext
             ) {
-            super(mnHttpClientRegistry, ioExecutor, jsonMapper, ociSerdeConfiguration, ociSerializationConfiguration, nettyClientFilters, configuration);
+            super(mnHttpClientRegistry, ioExecutor, jsonMapper, ociSerdeConfiguration, ociSerializationConfiguration, nettyClientFilters, configuration, beanContext);
         }
 
         @Override
