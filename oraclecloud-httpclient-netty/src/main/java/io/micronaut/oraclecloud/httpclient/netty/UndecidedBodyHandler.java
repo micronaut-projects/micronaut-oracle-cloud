@@ -135,7 +135,17 @@ final class UndecidedBodyHandler extends ChannelInboundHandlerAdapter {
     }
 
     public CompletableFuture<ByteBuf> asBuffer() {
-        BufferFutureHandler futureHandler = new BufferFutureHandler(alloc);
+        return asBuffer(Integer.MAX_VALUE);
+    }
+
+    /**
+     * Buffer the body up to a limit. If the body is larger, the future fails and the connection is closed.
+     *
+     * @param maxSize The maximum body size in bytes
+     * @return The future body
+     */
+    public CompletableFuture<ByteBuf> asBuffer(int maxSize) {
+        BufferFutureHandler futureHandler = new BufferFutureHandler(alloc, maxSize);
         replaceWithHandler(futureHandler);
         return futureHandler.future;
     }

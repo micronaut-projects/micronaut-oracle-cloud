@@ -60,6 +60,13 @@ abstract class DecidedBodyHandler {
     }
 
     /**
+     * Close the connection because the rest of the body is not needed. The connection is not reused.
+     */
+    final void closeConnection() {
+        runWithContext(() -> context.close());
+    }
+
+    /**
      * Best-effort check that this is not called in the event loop.
      */
     final void checkNotOnEventLoop() {

@@ -18,6 +18,7 @@ package io.micronaut.oraclecloud.httpclient.netty;
 import com.oracle.bmc.http.client.HttpClientBuilder;
 import com.oracle.bmc.http.client.HttpProvider;
 import com.oracle.bmc.http.client.Serializer;
+import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.core.annotation.Internal;
@@ -25,8 +26,11 @@ import org.jspecify.annotations.Nullable;
 import io.micronaut.core.annotation.Order;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.http.client.HttpClient;
+import io.micronaut.http.client.HttpClientConfiguration;
+import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.RawHttpClientRegistry;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.oraclecloud.serde.OciSdkMicronautSerializer;
 import io.micronaut.oraclecloud.serde.OciSerdeConfiguration;
@@ -70,6 +74,11 @@ public class ManagedNettyHttpProvider implements HttpProvider {
     final ExecutorService ioExecutor;
     final JsonMapper jsonMapper;
     final OciNettyConfiguration configuration;
+    /**
+     * {@code null} if the client is passed explicitly.
+     */
+    @Nullable
+    private final BeanContext beanContext;
 
     @Inject
     public ManagedNettyHttpProvider(
@@ -79,8 +88,10 @@ public class ManagedNettyHttpProvider implements HttpProvider {
         OciSerdeConfiguration ociSerdeConfiguration,
         OciSerializationConfiguration ociSerializationConfiguration,
         @Nullable List<OciNettyClientFilter<?>> nettyClientFilters,
-        @Nullable OciNettyConfiguration configuration
+        @Nullable OciNettyConfiguration configuration,
+        BeanContext beanContext
     ) {
+        this.beanContext = beanContext;
         this.mnHttpClientRegistry = mnHttpClientRegistry;
         this.configuration = configuration == null ? new OciNettyConfiguration(false, false) : configuration;
         this.mnHttpClient = null;
@@ -100,12 +111,26 @@ public class ManagedNettyHttpProvider implements HttpProvider {
         ExecutorService ioExecutor,
         @Nullable List<OciNettyClientFilter<?>> nettyClientFilters
     ) {
+        this.beanContext = null;
         this.mnHttpClientRegistry = null;
         this.mnHttpClient = (RawHttpClient) mnHttpClient;
         this.ioExecutor = ioExecutor;
         this.jsonMapper = OciSdkMicronautSerializer.getDefaultObjectMapper();
         this.nettyClientFilters = nettyClientFilters == null ? Collections.emptyList() : nettyClientFilters;
         this.configuration = new OciNettyConfiguration(false, false);
+    }
+
+    /**
+     * Get the HTTP version settings for a service. The client registry does not fall back to the
+     * client configuration when it is given a version, so look up the same configuration here.
+     *
+     * @param serviceId The service ID
+     * @return The configured HTTP version selection
+     */
+    HttpVersionSelection httpVersion(String serviceId) {
+        return HttpVersionSelection.forClientConfiguration(
+            beanContext.findBean(HttpClientConfiguration.class, Qualifiers.byName(serviceId))
+                .orElseGet(() -> beanContext.getBean(HttpClientConfiguration.class)));
     }
 
     @Override
