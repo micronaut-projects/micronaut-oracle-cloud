@@ -32,6 +32,11 @@ NOTE: The client factory is generated at compile time by Micronaut SourceGen, wh
 [.lang-python]
 NOTE: `@SdkImport` is not supported in Python: the client factory is generated at compile time by Micronaut SourceGen, which has no Python source generator. Declare it on a Java or Kotlin class of your application; the imported client can then be injected into Python code.
 
+[.multi-language-text.lang-scala]
+--
+NOTE: The client factory is generated at compile time by Micronaut SourceGen, which does not support Scala, so `@SdkImport` cannot be used on a Scala class. Declare it on a Java or Kotlin class of your application; the imported client can then be injected into Scala code.
+--
+
 ### Migrate
 
 Replace the `com.oracle.oci.sdk:oci-java-sdk-common-httpclient-jersey` with the `micronaut-oraclecloud-httpclient-netty` client and the `com.oracle.oci.sdk:oci-java-sdk-bom` with `micronaut-oraclecloud-bom`.
