@@ -28,6 +28,7 @@ import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.util.ArgumentUtils;
 import io.micronaut.core.util.StringUtils;
+import io.micronaut.core.util.clhm.ConcurrentLinkedHashMap;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Singleton;
 import org.jspecify.annotations.NonNull;
@@ -46,10 +47,17 @@ import java.util.concurrent.ConcurrentHashMap;
 @Requires(property = OracleCloudNotificationsConfiguration.ENABLED, notEquals = StringUtils.FALSE, defaultValue = StringUtils.TRUE)
 public class OracleCloudNotificationService {
 
+    /**
+     * The topics whose endpoint is kept. The endpoint of the topic that was not used for the longest time is dropped first.
+     */
+    static final int MAX_CACHED_TOPICS = 1000;
+
     private final NotificationControlPlane notificationControlPlane;
     private final NotificationDataPlaneFactory notificationDataPlaneFactory;
     private final OracleCloudNotificationsConfiguration configuration;
-    private final Map<String, String> topicEndpoints = new ConcurrentHashMap<>();
+    private final Map<String, String> topicEndpoints = new ConcurrentLinkedHashMap.Builder<String, String>()
+        .maximumWeightedCapacity(MAX_CACHED_TOPICS)
+        .build();
     private final Map<String, NotificationDataPlane> notificationDataPlanes = new ConcurrentHashMap<>();
 
     /**

@@ -171,6 +171,31 @@ class OracleCloudNotificationServiceSpec extends Specification {
         0 * dataPlane.getEndpoint()
     }
 
+    void "keeps the endpoints of a limited number of topics"() {
+        given:
+        def controlPlane = Mock(NotificationControlPlane)
+        def dataPlane = Stub(NotificationDataPlane)
+        def endpointFactory = dataPlaneFactory(dataPlane)
+        def service = new OracleCloudNotificationService(controlPlane, endpointFactory, new OracleCloudNotificationsConfiguration())
+        int topics = OracleCloudNotificationService.MAX_CACHED_TOPICS + 50
+
+        when:
+        topics.times { service.publish("topic-$it", 'Title', 'Body') }
+
+        then:
+        topics * controlPlane.getTopic(_ as GetTopicRequest) >> topicResponse('https://cell1.notification.us-phoenix-1.oci.oraclecloud.com')
+        service.@topicEndpoints.size() == OracleCloudNotificationService.MAX_CACHED_TOPICS
+        endpointFactory.endpoints.size() == 1
+
+        when: "the first topic, which was dropped, and the last one are used again"
+        service.publish('topic-0', 'Title', 'Body')
+        service.publish("topic-${topics - 1}", 'Title', 'Body')
+
+        then:
+        1 * controlPlane.getTopic({ it.topicId == 'topic-0' }) >> topicResponse('https://cell1.notification.us-phoenix-1.oci.oraclecloud.com')
+        0 * controlPlane.getTopic(_)
+    }
+
     void "requires topic endpoint"() {
         given:
         def controlPlane = Mock(NotificationControlPlane)
