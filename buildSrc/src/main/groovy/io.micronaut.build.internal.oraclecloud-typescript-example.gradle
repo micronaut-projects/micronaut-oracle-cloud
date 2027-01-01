@@ -1,0 +1,20 @@
+// The examples of the guide in TypeScript, compiled by the TypeScript compiler (micronaut-inject-typescript)
+plugins {
+    id 'io.micronaut.build.internal.oraclecloud-example'
+    id 'io.micronaut.build.internal.typescript'
+}
+
+dependencies {
+    // The annotation processors of the TypeScript sources
+    typescriptCompiler(mnValidation.micronaut.validation.processor)
+    typescriptCompiler(mnSerde.micronaut.serde.processor)
+
+    implementation(platform(mn.micronaut.core.bom))
+    implementation("io.micronaut:micronaut-context-typescript")
+
+    testRuntimeOnly(mnLogging.logback.classic)
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
