@@ -31,6 +31,7 @@ import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.exceptions.HttpClientException;
 import io.micronaut.http.client.exceptions.ResponseClosedException;
+import io.micronaut.http.client.exceptions.UnprocessedRequestException;
 import io.micronaut.http.client.netty.ConnectionManager;
 import io.micronaut.http.client.netty.DefaultHttpClient;
 import io.micronaut.json.JsonMapper;
@@ -92,11 +93,6 @@ final class NettyHttpClient implements HttpClient {
     private static final String PROXY_NON_PROXY_HOSTS_PROPERTY = PROXY_PROPERTY + ".nonProxyHosts";
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
-
-    /**
-     * Part of the message of the {@link HttpClientException} that Micronaut wraps connect and TLS handshake failures in.
-     */
-    private static final String CONNECT_ERROR = "Connect Error: ";
 
     /**
      * Message of the exception from {@link io.netty.handler.ssl.SslHandler} when it can't write handshake data.
@@ -241,10 +237,8 @@ final class NettyHttpClient implements HttpClient {
      * {@link ClosedChannelException}.
      */
     private static boolean isConnectFailure(Exception clientException) {
-        // Micronaut Core before 5.3 has no specific type for connect errors. Since 5.3.0, UnprocessedRequestException with
-        // the reason CONNECT can replace this check. The message can have the service ID as a prefix
-        String message = clientException.getMessage();
-        if (message == null || !message.contains(CONNECT_ERROR)) {
+        if (!(clientException instanceof UnprocessedRequestException unprocessed) ||
+            unprocessed.getReason() != UnprocessedRequestException.Reason.CONNECT) {
             return false;
         }
         Throwable e = clientException.getCause();
