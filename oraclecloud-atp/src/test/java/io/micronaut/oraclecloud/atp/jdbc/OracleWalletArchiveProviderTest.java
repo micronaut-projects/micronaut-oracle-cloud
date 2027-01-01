@@ -17,18 +17,23 @@ package io.micronaut.oraclecloud.atp.jdbc;
 
 import com.oracle.bmc.database.Database;
 import com.oracle.bmc.database.requests.GenerateAutonomousDatabaseWalletRequest;
+import io.micronaut.context.ApplicationContext;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.reflect.Proxy;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,8 +78,26 @@ class OracleWalletArchiveProviderTest {
     @MethodSource("invalidConfiguredWalletPasswordCases")
     void rejectsInvalidConfiguredWalletPassword(String configuredPassword) {
         AutonomousDatabaseConfiguration cfg = new AutonomousDatabaseConfiguration();
+        cfg.setOcid("ocid1.autonomousdatabase.oc1..example");
+        cfg.setWalletPassword(configuredPassword);
+        AtomicReference<String> requestPassword = new AtomicReference<>();
+        OracleWalletArchiveProvider provider = new OracleWalletArchiveProvider(databaseCapturingWalletRequest(requestPassword));
 
-        assertThrows(IllegalArgumentException.class, () -> cfg.setWalletPassword(configuredPassword));
+        assertThrows(IllegalArgumentException.class, () -> provider.loadWalletArchive(cfg));
+        assertNull(requestPassword.get());
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidConfiguredWalletPasswordCases")
+    void ignoresInvalidWalletPasswordOfDatasourceWithoutOcid(String configuredPassword) {
+        try (ApplicationContext context = ApplicationContext.run(Map.of(
+            "datasources.other.url", "jdbc:h2:mem:other",
+            "datasources.other.wallet-password", configuredPassword))) {
+            AutonomousDatabaseConfiguration cfg = context.getBean(AutonomousDatabaseConfiguration.class, Qualifiers.byName("other"));
+
+            assertNull(cfg.getOcid());
+            assertEquals(configuredPassword, cfg.getWalletPassword());
+        }
     }
 
     @ParameterizedTest
@@ -98,9 +121,12 @@ class OracleWalletArchiveProviderTest {
         cfg.setOcid("ocid1.autonomousdatabase.oc1..example");
         cfg.setServiceAlias("example_high");
         cfg.setWalletPassword(configuredPassword);
-        OracleWalletArchiveProvider provider = new OracleWalletArchiveProvider(databaseCapturingWalletRequest());
+        AtomicReference<String> requestPassword = new AtomicReference<>();
+        OracleWalletArchiveProvider provider = new OracleWalletArchiveProvider(databaseCapturingWalletRequest(requestPassword));
 
         assertThrows(ExpectedRequestCapturedException.class, () -> provider.loadWalletArchive(cfg));
+        assertNotNull(requestPassword.get());
+        assertEquals(cfg.getWalletPassword(), requestPassword.get());
     }
 
     private static Stream<Arguments> aliasCases() {
@@ -136,18 +162,14 @@ class OracleWalletArchiveProviderTest {
         );
     }
 
-    private static Database databaseCapturingWalletRequest() {
+    private static Database databaseCapturingWalletRequest(AtomicReference<String> requestPassword) {
         return (Database) Proxy.newProxyInstance(
             Database.class.getClassLoader(),
             new Class<?>[] { Database.class },
             (proxy, method, args) -> {
                 if ("generateAutonomousDatabaseWallet".equals(method.getName())) {
                     GenerateAutonomousDatabaseWalletRequest request = (GenerateAutonomousDatabaseWalletRequest) args[0];
-                    String password = request.getGenerateAutonomousDatabaseWalletDetails().getPassword();
-                    assertNotNull(password);
-                    assertEquals(32, password.length());
-                    assertTrue(password.matches(".*[A-Za-z].*"));
-                    assertTrue(password.matches(".*[0-9].*"));
+                    requestPassword.set(request.getGenerateAutonomousDatabaseWalletDetails().getPassword());
                     throw new ExpectedRequestCapturedException();
                 }
                 if ("toString".equals(method.getName())) {

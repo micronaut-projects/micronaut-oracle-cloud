@@ -88,10 +88,20 @@ public class AutonomousDatabaseConfiguration {
      * @param walletPassword wallet password
      */
     public synchronized void setWalletPassword(String walletPassword) {
-        if (walletPassword != null && !walletPassword.isBlank()) {
-            validateConfiguredWalletValue(walletPassword);
-        }
         this.walletPassword = walletPassword;
+    }
+
+    /**
+     * Get the password for a new wallet. It is validated here, not in the setter, which is also called for data sources
+     * that do not use a wallet.
+     *
+     * @return The wallet password
+     * @throws IllegalArgumentException if the configured password does not meet the requirements for a wallet
+     */
+    String requireValidWalletPassword() {
+        String password = getWalletPassword();
+        validateConfiguredWalletValue(password);
+        return password;
     }
 
     /**
