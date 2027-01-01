@@ -36,6 +36,7 @@ import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.config.SaslConfigs;
+import org.apache.kafka.common.security.auth.SecurityProtocol;
 
 import java.util.Properties;
 import java.util.function.Supplier;
@@ -93,10 +94,16 @@ public class OracleCloudStreamingKafkaConfiguration
     public KafkaDefaultConfiguration onCreated(BeanCreatedEvent<KafkaDefaultConfiguration> event) {
         Properties kafkaProperties = event.getBean().getConfig();
         putIfNotConfigured(kafkaProperties, ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, this::resolveBootstrapServers);
-        putIfNotConfigured(kafkaProperties, CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, () -> SECURITY_PROTOCOL);
+        if (isSecurityProtocolInferred(kafkaProperties)) {
+            kafkaProperties.setProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, SECURITY_PROTOCOL);
+        } else {
+            putIfNotConfigured(kafkaProperties, CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, () -> SECURITY_PROTOCOL);
+        }
         putIfNotConfigured(kafkaProperties, SaslConfigs.SASL_MECHANISM, this::resolveSaslMechanism);
         putIfNotConfigured(kafkaProperties, SaslConfigs.SASL_JAAS_CONFIG, this::resolveJaasConfig);
         putIfNotConfigured(kafkaProperties, ProducerConfig.RETRIES_CONFIG, () -> RETRIES);
+        // OCI Streaming doesn't support idempotent producers, which Kafka enables by default
+        putIfNotConfigured(kafkaProperties, ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, () -> StringUtils.FALSE);
         putIfNotConfigured(kafkaProperties, ProducerConfig.MAX_REQUEST_SIZE_CONFIG, () -> MAX_REQUEST_SIZE);
         putIfNotConfigured(kafkaProperties, ConsumerConfig.MAX_PARTITION_FETCH_BYTES_CONFIG, () -> MAX_REQUEST_SIZE);
         return event.getBean();
@@ -238,6 +245,16 @@ public class OracleCloudStreamingKafkaConfiguration
         if (!isConfigured(properties, key) && !environment.containsProperty(KAFKA_PREFIX + key)) {
             properties.setProperty(key, value.get());
         }
+    }
+
+    /**
+     * Micronaut Kafka sets the protocol to SSL when only {@code kafka.ssl.*} properties are configured.
+     * That value is not a choice of the user, and with it the client would skip SASL authentication.
+     */
+    private boolean isSecurityProtocolInferred(Properties properties) {
+        return SecurityProtocol.SSL.name.equals(properties.getProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG)) &&
+            !environment.containsProperty(KAFKA_PREFIX + CommonClientConfigs.SECURITY_PROTOCOL_CONFIG) &&
+            environment.containsProperties(KAFKA_PREFIX + "ssl");
     }
 
     private static boolean isConfigured(Properties properties, String key) {

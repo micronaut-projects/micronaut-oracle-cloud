@@ -17,6 +17,7 @@ package io.micronaut.oraclecloud.streaming;
 
 import com.oracle.bmc.Region;
 import com.oracle.bmc.auth.RegionProvider;
+import io.micronaut.configuration.kafka.config.DefaultKafkaProducerConfiguration;
 import io.micronaut.configuration.kafka.config.KafkaDefaultConfiguration;
 import io.micronaut.configuration.kafka.config.KafkaHealthConfigurationProperties;
 import io.micronaut.context.ApplicationContext;
@@ -31,6 +32,7 @@ import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.config.SaslConfigs;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -287,6 +289,59 @@ class OracleCloudStreamingKafkaConfigurationTest {
     }
 
     @Test
+    void usesSaslSslWhenOnlyATrustStoreIsConfigured() {
+        try (ApplicationContext context = ApplicationContext.run(Map.of(
+            "kafka.ssl.truststore.location", "/etc/kafka/truststore.jks",
+            "oci.streaming.bootstrap-servers", "streaming.example.com:9092",
+            "oci.streaming.stream-pool-id", STREAM_POOL_ID,
+            "oci.streaming.auth-mode", "resource-principal"
+        ))) {
+            Properties properties = context.getBean(KafkaDefaultConfiguration.class).getConfig();
+
+            assertEquals("SASL_SSL", properties.getProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG));
+            assertEquals("/etc/kafka/truststore.jks", properties.getProperty("ssl.truststore.location"));
+        }
+    }
+
+    @Test
+    void preservesExplicitSslProtocolWithATrustStore() {
+        try (ApplicationContext context = ApplicationContext.run(Map.of(
+            "kafka.security.protocol", "SSL",
+            "kafka.ssl.truststore.location", "/etc/kafka/truststore.jks",
+            "oci.streaming.bootstrap-servers", "streaming.example.com:9092",
+            "oci.streaming.stream-pool-id", STREAM_POOL_ID,
+            "oci.streaming.auth-mode", "resource-principal"
+        ))) {
+            Properties properties = context.getBean(KafkaDefaultConfiguration.class).getConfig();
+
+            assertEquals("SSL", properties.getProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG));
+        }
+    }
+
+    @Test
+    void disablesIdempotenceForProducers() {
+        try (ApplicationContext context = ApplicationContext.run(Map.of(
+            "oci.streaming.bootstrap-servers", "streaming.example.com:9092",
+            "oci.streaming.stream-pool-id", STREAM_POOL_ID,
+            "oci.streaming.auth-mode", "resource-principal"
+        ))) {
+            assertFalse(effectiveProducerConfig(context).getBoolean(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG));
+        }
+    }
+
+    @Test
+    void preservesExplicitIdempotenceForProducers() {
+        try (ApplicationContext context = ApplicationContext.run(Map.of(
+            "kafka.enable.idempotence", true,
+            "oci.streaming.bootstrap-servers", "streaming.example.com:9092",
+            "oci.streaming.stream-pool-id", STREAM_POOL_ID,
+            "oci.streaming.auth-mode", "resource-principal"
+        ))) {
+            assertTrue(effectiveProducerConfig(context).getBoolean(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG));
+        }
+    }
+
+    @Test
     void preservesProgrammaticKafkaProperties() {
         try (ApplicationContext context = ApplicationContext.run(Map.of(
             "spec.name", "preserves-programmatic-kafka-properties",
@@ -368,6 +423,14 @@ class OracleCloudStreamingKafkaConfigurationTest {
             assertTrue(cause instanceof ConfigurationException);
             assertTrue(cause.getMessage().contains("username"));
         }
+    }
+
+    private static ProducerConfig effectiveProducerConfig(ApplicationContext context) {
+        Properties properties = new Properties();
+        properties.putAll(context.getBean(DefaultKafkaProducerConfiguration.class).getConfig());
+        properties.setProperty(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        properties.setProperty(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        return new ProducerConfig(properties);
     }
 
     private static Throwable rootCause(Throwable throwable) {
