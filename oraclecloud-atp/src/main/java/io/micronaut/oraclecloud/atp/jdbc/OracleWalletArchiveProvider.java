@@ -77,7 +77,7 @@ public class OracleWalletArchiveProvider {
      */
     public CanConfigureOracleDataSource loadWalletArchive(AutonomousDatabaseConfiguration autonomousDatabaseConfiguration) {
         GenerateAutonomousDatabaseWalletDetails.Builder builder = GenerateAutonomousDatabaseWalletDetails.builder()
-                .password(autonomousDatabaseConfiguration.getWalletPassword());
+                .password(autonomousDatabaseConfiguration.requireValidWalletPassword());
 
         if (autonomousDatabaseConfiguration.getWalletType() != null) {
             builder.generateType(autonomousDatabaseConfiguration.getWalletType());
