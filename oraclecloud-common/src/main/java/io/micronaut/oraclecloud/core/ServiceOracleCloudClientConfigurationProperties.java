@@ -103,7 +103,7 @@ public final class ServiceOracleCloudClientConfigurationProperties extends Abstr
     /**
      * The service HTTP/2 configuration.
      */
-    @ConfigurationProperties(WebSocketCompressionConfiguration.PREFIX)
+    @ConfigurationProperties(Http2ClientConfiguration.PREFIX)
     public static class ServiceOracleCloudClientHttp2ClientConfiguration extends Http2ClientConfiguration {
     }
 
@@ -112,6 +112,11 @@ public final class ServiceOracleCloudClientConfigurationProperties extends Abstr
      */
     @ConfigurationProperties("ssl")
     public static class ServiceOracleCloudClientSslClientConfiguration extends AbstractClientSslConfiguration {
+
+        public ServiceOracleCloudClientSslClientConfiguration() {
+            // Enable by default, like for oci.client.ssl. Otherwise, any ssl option for a service disables TLS.
+            this.setEnabled(true);
+        }
 
         /**
          * Sets the key configuration.
