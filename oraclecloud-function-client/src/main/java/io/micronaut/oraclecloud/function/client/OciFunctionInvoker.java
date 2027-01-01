@@ -47,6 +47,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Invokes OCI Functions through the OCI Functions Invoke SDK clients.
@@ -67,6 +69,7 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
     private final BeanProvider<FunctionsManagementClient> functionsManagementClient;
     private final JsonMapper jsonMapper;
     private final ConversionService conversionService;
+    private final ExecutorService blockingExecutor;
     private final Scheduler blockingScheduler;
     private final Map<String, String> invokeEndpoints = new ConcurrentHashMap<>();
 
@@ -88,6 +91,7 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
         this.functionsManagementClient = functionsManagementClient;
         this.jsonMapper = jsonMapper;
         this.conversionService = conversionService;
+        this.blockingExecutor = blockingExecutor;
         this.blockingScheduler = Schedulers.fromExecutorService(blockingExecutor);
     }
 
@@ -104,14 +108,7 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
             // be on an event loop.
             Mono<Object> response = Mono.fromCallable(() -> resolveInvokeEndpoint(ociFunctionDefinition))
                 .subscribeOn(blockingScheduler)
-                .flatMap(invokeEndpoint -> invokeAsync(invokeEndpoint, request))
-                .publishOn(blockingScheduler)
-                .<Object>handle((invokeResponse, sink) -> {
-                    Object output = decodeResponse(ociFunctionDefinition, invokeResponse, reactiveOutputType);
-                    if (output != null) {
-                        sink.next(output);
-                    }
-                })
+                .flatMap(invokeEndpoint -> invokeAsync(ociFunctionDefinition, invokeEndpoint, request, reactiveOutputType))
                 .onErrorMap(throwable -> throwable instanceof FunctionExecutionException ? throwable : new FunctionExecutionException(
                     "Error executing OCI Function [" + definition.getName() + "]: " + throwable.getMessage(),
                     throwable
@@ -135,20 +132,40 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
         }
     }
 
-    private Mono<InvokeFunctionResponse> invokeAsync(String invokeEndpoint, InvokeFunctionRequest request) {
-        return Mono.create(sink ->
+    private Mono<Object> invokeAsync(OciFunctionDefinition definition, String invokeEndpoint, InvokeFunctionRequest request, Argument<?> outputType) {
+        return Mono.create(sink -> {
+            AtomicBoolean cancelled = new AtomicBoolean();
+            sink.onCancel(() -> cancelled.set(true));
             invokeClients.asyncClient(invokeEndpoint).invokeFunction(request, new AsyncHandler<>() {
                 @Override
                 public void onSuccess(InvokeFunctionRequest request, InvokeFunctionResponse response) {
-                    sink.success(response);
+                    // Not an operator of the reactive chain: a cancellation would drop the response without closing it.
+                    try {
+                        blockingExecutor.execute(() -> {
+                            try {
+                                // nobody reads the output after a cancellation, so the stream is only closed
+                                sink.success(decodeResponse(definition, response, cancelled.get() ? Argument.VOID : outputType));
+                            } catch (Exception e) {
+                                sink.error(e);
+                            }
+                        });
+                    } catch (RejectedExecutionException e) {
+                        // the application is shutting down
+                        try {
+                            close(response.getInputStream());
+                        } catch (FunctionExecutionException closeError) {
+                            e.addSuppressed(closeError);
+                        }
+                        sink.error(e);
+                    }
                 }
 
                 @Override
                 public void onError(InvokeFunctionRequest request, Throwable error) {
                     sink.error(error);
                 }
-            })
-        );
+            });
+        });
     }
 
     @SuppressWarnings("unchecked")

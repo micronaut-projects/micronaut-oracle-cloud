@@ -41,6 +41,7 @@ import io.micronaut.function.client.exceptions.FunctionExecutionException
 import io.micronaut.http.annotation.Body
 import io.micronaut.json.JsonMapper
 import org.reactivestreams.Publisher
+import reactor.core.Disposable
 import reactor.core.publisher.Mono
 import spock.lang.Specification
 
@@ -293,6 +294,69 @@ class OciFunctionClientSpec extends Specification {
         result.get(10, TimeUnit.SECONDS) == [title: 'THE STAND']
         lookupThread == 'test-blocking'
         readThread == 'test-blocking'
+    }
+
+    void "closes the response of a reactive invocation that was cancelled #moment"() {
+        given:
+        FunctionsInvokeAsyncClient asyncClient = Mock()
+        CountDownLatch invoked = new CountDownLatch(1)
+        CountDownLatch closed = new CountDownLatch(1)
+        String closeThread = null
+        InputStream body = new ByteArrayInputStream('{"title":"THE STAND"}'.bytes) {
+            @Override
+            void close() {
+                closeThread = Thread.currentThread().name
+                closed.countDown()
+            }
+        }
+        // holds back the task that reads the response until the subscription is cancelled
+        ExecutorService singleThread = Executors.newSingleThreadExecutor { new Thread(it, 'single-blocking').tap { daemon = true } }
+        CountDownLatch release = new CountDownLatch(1)
+        InvokeFunctionRequest invokeRequest = null
+        AsyncHandler invokeHandler = null
+        OciFunctionInvoker invoker = new OciFunctionInvoker(
+            new RecordingInvokeClients(Mock(FunctionsInvokeClient), asyncClient),
+            managementClientProvider(Mock(FunctionsManagementClient)),
+            JsonMapper.createDefault(),
+            ConversionService.SHARED,
+            singleThread
+        )
+        List<Object> received = Collections.synchronizedList([])
+
+        when:
+        Disposable subscription = Mono.from(invoker.invoke(
+            definition(), [title: 'The Stand'], Argument.of(Publisher, Argument.mapOf(String, Object)))).subscribe { received << it }
+        boolean wasInvoked = invoked.await(10, TimeUnit.SECONDS)
+        if (cancelFirst) {
+            subscription.dispose()
+            invokeHandler.onSuccess(invokeRequest, responseStream(body))
+        } else {
+            singleThread.execute { release.await(10, TimeUnit.SECONDS) }
+            invokeHandler.onSuccess(invokeRequest, responseStream(body))
+            subscription.dispose()
+            release.countDown()
+        }
+
+        then:
+        1 * asyncClient.invokeFunction(_ as InvokeFunctionRequest, _ as AsyncHandler) >> { InvokeFunctionRequest request, AsyncHandler handler ->
+            invokeRequest = request
+            invokeHandler = handler
+            invoked.countDown()
+            null
+        }
+        wasInvoked
+        closed.await(10, TimeUnit.SECONDS)
+        closeThread == 'single-blocking'
+        received.empty
+
+        cleanup:
+        release.countDown()
+        singleThread.shutdownNow()
+
+        where:
+        moment                            | cancelFirst
+        'before the response arrives'     | true
+        'while the response is queued'    | false
     }
 
     void "a detached invocation through FunctionClient succeeds for a void method"() {
