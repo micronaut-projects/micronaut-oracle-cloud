@@ -372,7 +372,8 @@ class AsyncTokenRefreshEventLoopTest {
             context.getBean(OciSerdeConfiguration.class),
             context.getBean(OciSerializationConfiguration.class),
             filters,
-            new OciNettyConfiguration(legacy, false)
+            new OciNettyConfiguration(legacy, false),
+            context
         ).newBuilder().baseUri(upstreamUri("127.0.0.1")).build();
     }
 
