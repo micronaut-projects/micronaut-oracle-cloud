@@ -127,6 +127,9 @@ public interface OracleCloudConfig extends StepRegistryConfig {
                     }
                     return Validated.valid(prefix() + ".namespace", namespace());
                 },
+                c -> namespace().startsWith("oci_")
+                    ? Validated.invalid(prefix() + ".namespace", namespace(), "must not use the prefix 'oci_', which is reserved for Oracle Cloud services", InvalidReason.MALFORMED)
+                    : Validated.valid(prefix() + ".namespace", namespace()),
                 c -> retryAttempts() < 0
                     ? Validated.invalid(prefix() + ".retryAttempts", retryAttempts(), "must be greater than or equal to 0", InvalidReason.MALFORMED)
                     : Validated.valid(prefix() + ".retryAttempts", retryAttempts()),

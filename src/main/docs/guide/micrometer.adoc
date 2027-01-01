@@ -21,7 +21,7 @@ The most commonly changed configuration properties are listed below:
 |*Name* |*Description*
 |enabled | Whether to enable the reporter, e.g., set to `false` when running locally. Default: `true`.
 |application-name | Application name used as a common dimension. Default: `${micronaut.application.name}`.
-|namespace | Metrics namespace. Required.
+|namespace | Metrics namespace. Required. It has at least two characters, starts with a lowercase letter, contains only lowercase letters, digits and underscores, and does not end with an underscore. The `oci_` prefix is reserved for Oracle Cloud services, so the application does not start with it.
 |resource-group | Metrics resource group.
 |compartment-id | Oracle Cloud compartment OCID. Default: the Oracle SDK tenantId.
 |step |How frequently to report metrics. Default: `PT1M` (1 min).  See `java.time.Duration#parse(CharSequence)`.
