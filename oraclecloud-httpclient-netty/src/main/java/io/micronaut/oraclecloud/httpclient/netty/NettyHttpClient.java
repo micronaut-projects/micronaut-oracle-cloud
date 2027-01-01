@@ -31,6 +31,7 @@ import io.micronaut.http.client.HttpVersionSelection;
 import io.micronaut.http.client.RawHttpClient;
 import io.micronaut.http.client.exceptions.HttpClientException;
 import io.micronaut.http.client.exceptions.ResponseClosedException;
+import io.micronaut.http.client.exceptions.UnprocessedRequestException;
 import io.micronaut.http.client.netty.ConnectionManager;
 import io.micronaut.http.client.netty.DefaultHttpClient;
 import io.micronaut.json.JsonMapper;
@@ -92,11 +93,6 @@ final class NettyHttpClient implements HttpClient {
     private static final String PROXY_NON_PROXY_HOSTS_PROPERTY = PROXY_PROPERTY + ".nonProxyHosts";
 
     private static final Logger LOG = LoggerFactory.getLogger(NettyHttpClient.class);
-
-    /**
-     * Part of the message of the {@link HttpClientException} that Micronaut wraps connect and TLS handshake failures in.
-     */
-    private static final String CONNECT_ERROR = "Connect Error: ";
 
     /**
      * Message of the exception from {@link io.netty.handler.ssl.SslHandler} when it can't write handshake data.
@@ -221,7 +217,7 @@ final class NettyHttpClient implements HttpClient {
         // these exceptions will allow the client to retry the request
         // Connect and TLS handshake failures are wrapped in a HttpClientException. The SDK retry code checks the causes
         // itself, but its circuit breaker only checks the outer exception.
-        return isTransient(e) || (e instanceof HttpClientException && (isTransient(e.getCause()) || isConnectFailure(e)));
+        return isTransient(e) || (e instanceof HttpClientException && (isTransient(e.getCause()) || isTransientBeforeSend(e)));
     }
 
     private static boolean isTransient(@Nullable Throwable e) {
@@ -236,18 +232,18 @@ final class NettyHttpClient implements HttpClient {
     }
 
     /**
-     * Failures that are only transient if they come from connecting, when the request has not been sent yet. For
-     * example, reading the request body from a closed file or reading the response can also fail with a
-     * {@link ClosedChannelException}.
+     * Failures that are only transient if the request has not been sent yet. For example, reading the request body from a
+     * closed file or reading the response can also fail with a {@link ClosedChannelException}.
      */
-    private static boolean isConnectFailure(Exception clientException) {
-        // Micronaut Core before 5.3 has no specific type for connect errors. Since 5.3.0, UnprocessedRequestException with
-        // the reason CONNECT can replace this check. The message can have the service ID as a prefix
-        String message = clientException.getMessage();
-        if (message == null || !message.contains(CONNECT_ERROR)) {
-            return false;
-        }
-        Throwable e = clientException.getCause();
+    private static boolean isTransientBeforeSend(Exception clientException) {
+        return clientException instanceof UnprocessedRequestException unprocessed && switch (unprocessed.getReason()) {
+            case CONNECT -> isTransientConnectFailure(unprocessed.getCause());
+            case CLOSED_BEFORE_WRITE, STREAM_REFUSED -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isTransientConnectFailure(@Nullable Throwable e) {
         return e instanceof UnknownHostException ||
             // closed during the TLS handshake
             e instanceof ClosedChannelException ||

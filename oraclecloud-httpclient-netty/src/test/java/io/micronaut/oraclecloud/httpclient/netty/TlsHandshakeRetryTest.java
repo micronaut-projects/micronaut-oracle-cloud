@@ -14,6 +14,7 @@ import com.oracle.bmc.retrier.RetryConfiguration;
 import com.oracle.bmc.waiter.MaxAttemptsTerminationStrategy;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.http.client.exceptions.HttpClientException;
+import io.micronaut.http.client.exceptions.UnprocessedRequestException;
 import io.micronaut.runtime.server.EmbeddedServer;
 import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import org.junit.jupiter.api.Assertions;
@@ -126,9 +127,19 @@ class TlsHandshakeRetryTest {
              HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(URI.create("https://localhost")).build()) {
             // a real reset is reported like this or as a ClosedChannelException, depending on the timing
             SSLException reset = new SSLException("failure when writing TLS control frames", new IOException("Connection reset by peer"));
-            Assertions.assertTrue(client.isProcessingException(new HttpClientException("Connect Error: test", reset)));
-            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error: test", new SSLException("Received fatal alert: handshake_failure"))));
-            Assertions.assertFalse(client.isProcessingException(new HttpClientException("Connect Error: test", new SSLException("Invalid status response", new IOException("Malformed response")))));
+            Assertions.assertTrue(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.CONNECT, "Connect Error: test", reset)));
+            Assertions.assertFalse(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.CONNECT, "Connect Error: test", new SSLException("Received fatal alert: handshake_failure"))));
+            Assertions.assertFalse(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.CONNECT, "Connect Error: test", new SSLException("Invalid status response", new IOException("Malformed response")))));
+        }
+    }
+
+    @Test
+    void unsentRequestIsRetried() throws Exception {
+        try (ApplicationContext context = ApplicationContext.run();
+             HttpClient client = context.getBean(HttpProvider.class).newBuilder().baseUri(URI.create("https://localhost")).build()) {
+            Assertions.assertTrue(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.CLOSED_BEFORE_WRITE, "test", new ClosedChannelException())));
+            Assertions.assertTrue(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.STREAM_REFUSED, "test", null)));
+            Assertions.assertFalse(client.isProcessingException(new UnprocessedRequestException(UnprocessedRequestException.Reason.POOL_ACQUIRE, "test", null)));
         }
     }
 
