@@ -15,12 +15,15 @@
  */
 package io.micronaut.oraclecloud.httpclient.netty;
 
-import com.oracle.bmc.http.client.HttpResponse;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.type.Argument;
 import io.micronaut.json.JsonMapper;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufInputStream;
+import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -33,13 +36,23 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 
 @Deprecated
-final class NettyHttpResponse implements HttpResponse {
+final class NettyHttpResponse implements BufferableHttpResponse {
+    /**
+     * Maximum size of the body of an error response that is loaded by {@link #bufferBody()}.
+     */
+    static final int MAX_ERROR_BODY_SIZE = 1024 * 1024;
+
     private final JsonMapper jsonMapper;
     private final io.netty.handler.codec.http.HttpResponse nettyResponse;
     private final LimitedBufferingBodyHandler limitedBufferingBodyHandler;
     private final UndecidedBodyHandler undecidedBodyHandler;
     private final Executor offloadExecutor;
     private CompletionStage<String> textBody;
+    /**
+     * Set by {@link #bufferBody()}. On the heap, so that nothing has to be released if the response is dropped.
+     */
+    @Nullable
+    private CompletableFuture<byte[]> bufferedBody;
 
     NettyHttpResponse(JsonMapper jsonMapper, io.netty.handler.codec.http.HttpResponse nettyResponse, LimitedBufferingBodyHandler limitedBufferingBodyHandler, UndecidedBodyHandler undecidedBodyHandler, Executor offloadExecutor) {
         this.jsonMapper = jsonMapper;
@@ -60,7 +73,22 @@ final class NettyHttpResponse implements HttpResponse {
     }
 
     @Override
+    public CompletableFuture<?> bufferBody() {
+        bufferedBody = bodyAsBuffer(MAX_ERROR_BODY_SIZE).thenApply(buf -> {
+            try {
+                return ByteBufUtil.getBytes(buf);
+            } finally {
+                buf.release();
+            }
+        });
+        return bufferedBody;
+    }
+
+    @Override
     public CompletionStage<InputStream> streamBody() {
+        if (bufferedBody != null) {
+            return bufferedBody.thenApply(ByteArrayInputStream::new);
+        }
         return undecidedBodyHandler.asInputStream();
     }
 
@@ -69,11 +97,18 @@ final class NettyHttpResponse implements HttpResponse {
      * requested previously as another type.
      */
     private CompletableFuture<ByteBuf> bodyAsBuffer() {
+        return bodyAsBuffer(Integer.MAX_VALUE);
+    }
+
+    private CompletableFuture<ByteBuf> bodyAsBuffer(int maxSize) {
+        if (bufferedBody != null) {
+            return bufferedBody.thenApply(Unpooled::wrappedBuffer);
+        }
         CompletableFuture<ByteBuf> buffer;
         if (undecidedBodyHandler.hasDecided()) {
             buffer = limitedBufferingBodyHandler.getFuture().thenApply(ByteBuf::retain);
         } else {
-            buffer = undecidedBodyHandler.asBuffer();
+            buffer = undecidedBodyHandler.asBuffer(maxSize);
         }
         return buffer;
     }
