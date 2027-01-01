@@ -49,6 +49,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class OciFunctionClientSpec extends Specification {
 
@@ -56,6 +60,8 @@ class OciFunctionClientSpec extends Specification {
     private static final String MOCK_CLIENTS_PROPERTY_VALUE = 'OciFunctionClientSpec'
     private static final String INVOKE_ENDPOINT = 'https://books.eu-frankfurt-1.functions.oci.oraclecloud.com'
     private static final String RESOLVED_INVOKE_ENDPOINT = 'https://resolved.eu-frankfurt-1.functions.oci.oraclecloud.com'
+
+    private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool { new Thread(it, 'test-blocking').tap { daemon = true } }
 
     private static OciFunctionInvokeClients mockInvokeClients
     private static FunctionsManagementClient mockManagementClient
@@ -225,7 +231,8 @@ class OciFunctionClientSpec extends Specification {
             invokeClients(syncClient, asyncClient),
             managementClientProvider(Mock(FunctionsManagementClient)),
             JsonMapper.createDefault(),
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
         OciFunctionDefinition definition = new OciFunctionDefinition('books')
         definition.functionId = 'ocid1.fnfunc.oc1..reactive'
@@ -245,13 +252,84 @@ class OciFunctionClientSpec extends Specification {
         new String(capturedRequest.invokeFunctionBody.readAllBytes(), StandardCharsets.UTF_8) == '{"title":"The Stand"}'
     }
 
+    void "resolves the endpoint and reads the response of a reactive invocation on the blocking executor"() {
+        given:
+        FunctionsInvokeAsyncClient asyncClient = Mock()
+        FunctionsManagementClient managementClient = Mock()
+        PipedInputStream body = new PipedInputStream()
+        PipedOutputStream output = new PipedOutputStream(body)
+        String lookupThread = null
+        String readThread = null
+        InputStream recordingBody = new FilterInputStream(body) {
+            @Override
+            int read(byte[] b, int off, int len) {
+                readThread = Thread.currentThread().name
+                super.read(b, off, len)
+            }
+        }
+        OciFunctionInvoker invoker = invoker(new RecordingInvokeClients(Mock(FunctionsInvokeClient), asyncClient), managementClient)
+        CountDownLatch callbackReturned = new CountDownLatch(1)
+
+        when: "the first bytes of the body arrive only after the SDK callback has returned"
+        CompletableFuture<Object> result = Mono.from(invoker.invoke(
+            definitionWithoutInvokeEndpoint(), [title: 'The Stand'], Argument.of(Publisher, Argument.mapOf(String, Object)))).toFuture()
+        boolean returned = callbackReturned.await(10, TimeUnit.SECONDS)
+        output.write('{"title":"THE STAND"}'.bytes)
+        output.close()
+
+        then:
+        1 * managementClient.getFunction(_ as GetFunctionRequest) >> {
+            lookupThread = Thread.currentThread().name
+            functionResponse(RESOLVED_INVOKE_ENDPOINT)
+        }
+        1 * asyncClient.invokeFunction(_ as InvokeFunctionRequest, _ as AsyncHandler) >> { InvokeFunctionRequest request, AsyncHandler handler ->
+            Thread.start('sdk-callback') {
+                handler.onSuccess(request, responseStream(recordingBody))
+                callbackReturned.countDown()
+            }
+            CompletableFuture.completedFuture(null)
+        }
+        returned
+        result.get(10, TimeUnit.SECONDS) == [title: 'THE STAND']
+        lookupThread == 'test-blocking'
+        readThread == 'test-blocking'
+    }
+
+    void "a detached invocation through FunctionClient succeeds for a void method"() {
+        given:
+        FunctionsInvokeClient syncClient = Mock()
+        OciFunctionInvokeClients invokeClients = Mock()
+        mockInvokeClients = invokeClients
+        mockManagementClient = Mock(FunctionsManagementClient)
+        ApplicationContext applicationContext = ApplicationContext.run([
+            (MOCK_CLIENTS_PROPERTY): MOCK_CLIENTS_PROPERTY_VALUE,
+            'oci.functions.detached-function.function-id': 'ocid1.fnfunc.oc1..detached',
+            'oci.functions.detached-function.invoke-endpoint': INVOKE_ENDPOINT,
+            'oci.functions.detached-function.fn-invoke-type': 'Detached'
+        ])
+
+        when:
+        applicationContext.getBean(BookClient).detachedFunction([title: 'The Stand'])
+
+        then:
+        1 * invokeClients.syncClient(INVOKE_ENDPOINT) >> syncClient
+        1 * syncClient.invokeFunction({ it.fnInvokeType == InvokeFunctionRequest.FnInvokeType.Detached }) >> response('', 202)
+        noExceptionThrown()
+
+        cleanup:
+        applicationContext.close()
+        mockInvokeClients = null
+        mockManagementClient = null
+    }
+
     void "rejects non OCI function definitions"() {
         given:
         OciFunctionInvoker invoker = new OciFunctionInvoker(
             null,
             null,
             JsonMapper.createDefault(),
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
 
         when:
@@ -380,7 +458,8 @@ class OciFunctionClientSpec extends Specification {
             invokeClients(Mock(FunctionsInvokeClient), Mock(FunctionsInvokeAsyncClient)),
             managementClientProvider(Mock(FunctionsManagementClient)),
             jsonMapper,
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
 
         when:
@@ -402,7 +481,8 @@ class OciFunctionClientSpec extends Specification {
             invokeClients(syncClient, Mock(FunctionsInvokeAsyncClient)),
             managementClientProvider(Mock(FunctionsManagementClient)),
             jsonMapper,
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
 
         when:
@@ -444,7 +524,8 @@ class OciFunctionClientSpec extends Specification {
             invokeClients(Mock(FunctionsInvokeClient), asyncClient),
             managementClientProvider(Mock(FunctionsManagementClient)),
             jsonMapper,
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
 
         when:
@@ -589,7 +670,8 @@ class OciFunctionClientSpec extends Specification {
             new RecordingInvokeClients(syncClient, Mock(FunctionsInvokeAsyncClient)),
             managementClientProvider,
             JsonMapper.createDefault(),
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
 
         when:
@@ -646,7 +728,8 @@ class OciFunctionClientSpec extends Specification {
             invokeClients,
             managementClientProvider(managementClient),
             JsonMapper.createDefault(),
-            ConversionService.SHARED
+            ConversionService.SHARED,
+            EXECUTOR
         )
     }
 
@@ -802,6 +885,8 @@ ikw16ABtUnL1IVcwxBPZpSowDd5G3bcJyt+NSQ==
 
         @SingleResult
         Publisher<Map<String, Object>> reactiveFunction(@Body Map<String, Object> book)
+
+        void detachedFunction(@Body Map<String, Object> book)
     }
 
     @Factory

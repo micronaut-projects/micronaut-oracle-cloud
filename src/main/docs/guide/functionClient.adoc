@@ -25,6 +25,7 @@ OCI Functions are not invoked at the regional Functions service endpoint but at 
 You can find the invoke endpoint of a function in the OCI Console or with `oci fn function get`.
 
 Set the `invoke-endpoint` value to invoke the function at a known invoke endpoint.
+Keep only the scheme and the host. If you copy the full invocation URL from the Console, remove the path that ends with `/actions/invoke`, which the SDK adds itself.
 When `invoke-endpoint` is not configured, the invoke endpoint is resolved once with the `FunctionsManagementClient` from the function metadata (`GetFunction`) and cached for the lifetime of the application.
 The identity used by the application must then be allowed to read the function (`FN_FUNCTION_READ`), in addition to invoking it.
 
@@ -52,4 +53,5 @@ Plain text and binary response bodies are not passed through directly; functions
 Reactive return types are supported when Micronaut can convert from a Reactive Streams `Publisher`.
 
 When `fn-invoke-type` is set to `Detached`, OCI Functions returns after starting the function and does not return function output to the client.
-Use `void`, `Void`, or nullable/reactive-null-aware return handling for detached client methods.
+Declare detached client methods with a `void` return type, as in `void sendReport(@Body ReportRequest request)`, and call them from a thread that can block.
+A reactive or `CompletableFuture` return type is not supported for a function that returns no output: the client reports the empty result as a `FunctionNotFoundException`, although OCI accepted the invocation.

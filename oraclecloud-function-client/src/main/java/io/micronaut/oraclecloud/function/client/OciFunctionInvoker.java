@@ -15,7 +15,6 @@
  */
 package io.micronaut.oraclecloud.function.client;
 
-import com.oracle.bmc.functions.FunctionsInvokeAsyncClient;
 import com.oracle.bmc.functions.FunctionsManagementClient;
 import com.oracle.bmc.functions.model.Function;
 import com.oracle.bmc.functions.requests.GetFunctionRequest;
@@ -33,9 +32,13 @@ import io.micronaut.function.client.FunctionInvoker;
 import io.micronaut.function.client.FunctionInvokerChooser;
 import io.micronaut.function.client.exceptions.FunctionExecutionException;
 import io.micronaut.json.JsonMapper;
+import io.micronaut.scheduling.TaskExecutors;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -43,6 +46,7 @@ import java.io.InputStream;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 
 /**
  * Invokes OCI Functions through the OCI Functions Invoke SDK clients.
@@ -63,6 +67,7 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
     private final BeanProvider<FunctionsManagementClient> functionsManagementClient;
     private final JsonMapper jsonMapper;
     private final ConversionService conversionService;
+    private final Scheduler blockingScheduler;
     private final Map<String, String> invokeEndpoints = new ConcurrentHashMap<>();
 
     /**
@@ -70,17 +75,20 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
      * @param functionsManagementClient The OCI Functions management client used to resolve invoke endpoints
      * @param jsonMapper The JSON mapper
      * @param conversionService The conversion service
+     * @param blockingExecutor Runs the blocking parts of a reactive invocation
      */
     OciFunctionInvoker(
         OciFunctionInvokeClients invokeClients,
         BeanProvider<FunctionsManagementClient> functionsManagementClient,
         JsonMapper jsonMapper,
-        ConversionService conversionService
+        ConversionService conversionService,
+        @Named(TaskExecutors.BLOCKING) ExecutorService blockingExecutor
     ) {
         this.invokeClients = invokeClients;
         this.functionsManagementClient = functionsManagementClient;
         this.jsonMapper = jsonMapper;
         this.conversionService = conversionService;
+        this.blockingScheduler = Schedulers.fromExecutorService(blockingExecutor);
     }
 
     @Override
@@ -89,34 +97,29 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
             throw new IllegalArgumentException("Function definition must be an OciFunctionDefinition");
         }
         InvokeFunctionRequest request = createRequest(ociFunctionDefinition, input);
-        String invokeEndpoint = resolveInvokeEndpoint(ociFunctionDefinition);
         Class<O> outputJavaType = outputType.getType();
         if (Publishers.isConvertibleToPublisher(outputJavaType)) {
             Argument<?> reactiveOutputType = outputType.getFirstTypeVariable().orElse(Argument.OBJECT_ARGUMENT);
-            FunctionsInvokeAsyncClient asyncClient = invokeClients.asyncClient(invokeEndpoint);
-            Mono<Object> response = Mono.create(sink ->
-                asyncClient.invokeFunction(request, new AsyncHandler<>() {
-                    @Override
-                    public void onSuccess(InvokeFunctionRequest request, InvokeFunctionResponse response) {
-                        try {
-                            sink.success(decodeResponse(ociFunctionDefinition, response, reactiveOutputType));
-                        } catch (Exception e) {
-                            sink.error(e);
-                        }
-                    }
-
-                    @Override
-                    public void onError(InvokeFunctionRequest request, Throwable error) {
-                        sink.error(error);
+            // The endpoint lookup and reading the response stream block, and the subscriber and the SDK callback can both
+            // be on an event loop.
+            Mono<Object> response = Mono.fromCallable(() -> resolveInvokeEndpoint(ociFunctionDefinition))
+                .subscribeOn(blockingScheduler)
+                .flatMap(invokeEndpoint -> invokeAsync(invokeEndpoint, request))
+                .publishOn(blockingScheduler)
+                .<Object>handle((invokeResponse, sink) -> {
+                    Object output = decodeResponse(ociFunctionDefinition, invokeResponse, reactiveOutputType);
+                    if (output != null) {
+                        sink.next(output);
                     }
                 })
-            ).onErrorMap(throwable -> throwable instanceof FunctionExecutionException ? throwable : new FunctionExecutionException(
-                "Error executing OCI Function [" + definition.getName() + "]: " + throwable.getMessage(),
-                throwable
-            ));
+                .onErrorMap(throwable -> throwable instanceof FunctionExecutionException ? throwable : new FunctionExecutionException(
+                    "Error executing OCI Function [" + definition.getName() + "]: " + throwable.getMessage(),
+                    throwable
+                ));
             return conversionService.convert(response, outputType)
                 .orElseThrow(() -> new IllegalArgumentException("Unsupported reactive type: " + outputType));
         }
+        String invokeEndpoint = resolveInvokeEndpoint(ociFunctionDefinition);
         InvokeFunctionResponse response;
         try {
             response = invokeClients.syncClient(invokeEndpoint).invokeFunction(request);
@@ -130,6 +133,22 @@ public final class OciFunctionInvoker<I, O> implements FunctionInvoker<I, O>, Fu
         } catch (Exception e) {
             throw new FunctionExecutionException("Error executing OCI Function [" + definition.getName() + "]: " + e.getMessage(), e);
         }
+    }
+
+    private Mono<InvokeFunctionResponse> invokeAsync(String invokeEndpoint, InvokeFunctionRequest request) {
+        return Mono.create(sink ->
+            invokeClients.asyncClient(invokeEndpoint).invokeFunction(request, new AsyncHandler<>() {
+                @Override
+                public void onSuccess(InvokeFunctionRequest request, InvokeFunctionResponse response) {
+                    sink.success(response);
+                }
+
+                @Override
+                public void onError(InvokeFunctionRequest request, Throwable error) {
+                    sink.error(error);
+                }
+            })
+        );
     }
 
     @SuppressWarnings("unchecked")
