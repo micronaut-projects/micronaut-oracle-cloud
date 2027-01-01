@@ -318,7 +318,7 @@ final class NettyHttpRequest implements HttpRequest {
             }
         });
 
-        return NettyHttpClient.offloadFailure(result, offloadExecutor);
+        return client.offload(result, offloadExecutor);
     }
 
     private void bufferBody() {

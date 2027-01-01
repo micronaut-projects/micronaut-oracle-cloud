@@ -320,7 +320,7 @@ final class MicronautHttpRequest implements HttpRequest {
             }
             throw t;
         }
-        return NettyHttpClient.offloadFailure(execute0(), offloadExecutor);
+        return client.offload(execute0(), offloadExecutor);
     }
 
     private CompletionStage<HttpResponse> execute0() {
