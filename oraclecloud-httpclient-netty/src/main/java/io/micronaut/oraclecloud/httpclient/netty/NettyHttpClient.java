@@ -238,7 +238,8 @@ final class NettyHttpClient implements HttpClient {
      * {@link ClosedChannelException}.
      */
     private static boolean isConnectFailure(Exception clientException) {
-        // Micronaut has no specific type for connect errors. The message can have the service ID as a prefix
+        // Micronaut Core before 5.3 has no specific type for connect errors. Since 5.3.0, UnprocessedRequestException with
+        // the reason CONNECT can replace this check. The message can have the service ID as a prefix
         String message = clientException.getMessage();
         if (message == null || !message.contains(CONNECT_ERROR)) {
             return false;
