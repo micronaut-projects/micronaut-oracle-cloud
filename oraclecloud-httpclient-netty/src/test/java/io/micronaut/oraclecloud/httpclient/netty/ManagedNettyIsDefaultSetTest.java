@@ -47,7 +47,8 @@ public class ManagedNettyIsDefaultSetTest {
                 null,
                 null,
                 null,
-                new OciNettyConfiguration(false, true)
+                new OciNettyConfiguration(false, true),
+                null
             );
 
             Serializer serializer = HttpProvider.getDefault().getSerializer();
